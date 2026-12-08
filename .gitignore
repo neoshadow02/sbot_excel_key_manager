@@ -53,3 +53,24 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Streamer.bot plugin runtime & secrets
+plugins/
+github_token.txt
+settings.json
+*_jwt.txt
+claim_history.json
+claimed_ledger.json
+pending_writes.json
+pending_pick.json
+
+# Local Excel files (protect real key lists; keep sanitized test fixtures)
+*.xlsx
+!tests/fixtures/*.xlsx
+
+# .NET build artifacts
+tests/bin/
+tests/obj/
+bin/
+obj/
+
