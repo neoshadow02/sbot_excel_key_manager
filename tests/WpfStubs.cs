@@ -1,5 +1,5 @@
 // =============================================================================
-// Minimal Linux WPF Stubs for C# 7.3 Compilation & Tests (sbot_excel)
+// Minimal Linux WPF Stubs for C# 7.3 Compilation & Tests (sbot_excel_key_manager)
 // NEVER include in main.cs, import.sb, or update.sb!
 // =============================================================================
 

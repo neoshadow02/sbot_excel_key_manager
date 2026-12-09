@@ -1,6 +1,6 @@
 // =============================================================================
-// sbot_excel — Excel Key Manager & Modular OpenXML Engine for Streamer.bot
-// Repository:  https://github.com/neoshadow02/sbot_excel
+// sbot_excel_key_manager — Excel Key Manager & Modular OpenXML Engine for Streamer.bot
+// Repository:  https://github.com/neoshadow02/sbot_excel_key_manager
 // Author:      NEoShadow02
 // License:     Apache-2.0
 // Compatible:  C# 7.3 / .NET Framework 4.8 (Streamer.bot v1.0.7+)
@@ -57,7 +57,7 @@ public class CPHInline
     private const string DefaultUpdateChannel = "dev";
     private const string LogTag = "[Excel]";
     private const string GitHubRepoOwner = "neoshadow02";
-    private const string GitHubRepoName = "sbot_excel";
+    private const string GitHubRepoName = "sbot_excel_key_manager";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
     private const string GitHubDevCommitUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
@@ -291,7 +291,7 @@ public class CPHInline
             string tempCopy = null;
             try
             {
-                tempCopy = Path.Combine(Path.GetTempPath(), "sbot_excel_read_" + Guid.NewGuid().ToString("N") + ".xlsx");
+                tempCopy = Path.Combine(Path.GetTempPath(), "sbot_excel_key_manager_read_" + Guid.NewGuid().ToString("N") + ".xlsx");
                 using (var src = new FileStream(xlsxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 using (var dst = new FileStream(tempCopy, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
@@ -4992,7 +4992,7 @@ public class CPHInline
             <CheckBox x:Name=""ChkNotifyChat"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
 
             <Border Background=""#17171E"" BorderBrush=""#2E2E3E"" BorderThickness=""1"" CornerRadius=""6"" Padding=""10,8"">
-              <TextBlock Text=""💡 Optionales GitHub-Token für private Repos:&#10;plugins\sbot_excel\data\github_token.txt"" Style=""{StaticResource HintStyle}""/>
+              <TextBlock Text=""💡 Optionales GitHub-Token für private Repos:&#10;plugins\sbot_excel_key_manager\data\github_token.txt"" Style=""{StaticResource HintStyle}""/>
             </Border>
           </StackPanel>
         </Border>
@@ -5018,7 +5018,7 @@ public class CPHInline
               <Button x:Name=""BtnOpenUpdDir"" Content=""📂 Update-Ordner öffnen"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
 
-            <TextBlock DockPanel.Dock=""Bottom"" Text=""Ablage: plugins\sbot_excel\updates\&lt;ver|dev-sha&gt;\update.sb"" Style=""{StaticResource HintStyle}""/>
+            <TextBlock DockPanel.Dock=""Bottom"" Text=""Ablage: plugins\sbot_excel_key_manager\updates\&lt;ver|dev-sha&gt;\update.sb"" Style=""{StaticResource HintStyle}""/>
           </DockPanel>
         </Border>
       </Grid>
@@ -5064,7 +5064,7 @@ public class CPHInline
               <CheckBox x:Name=""ChkDebug"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
 
               <Border Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
-                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#10;• settings.json: plugins\sbot_excel\data\settings.json&#10;• Auto-Backups: plugins\sbot_excel\data\backups\ (letzte 10)&#10;• Excel-Backups: plugins\sbot_excel\data\xlsx_backups\&#10;• Claim-Log &amp; Queue: plugins\sbot_excel\data\&#10;• Updates: plugins\sbot_excel\updates\&lt;ver|dev-sha&gt;\&#10;• GitHub Token: plugins\sbot_excel\data\github_token.txt"" Style=""{StaticResource HintStyle}"" LineHeight=""18""/>
+                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#10;• settings.json: plugins\sbot_excel_key_manager\data\settings.json&#10;• Auto-Backups: plugins\sbot_excel_key_manager\data\backups\ (letzte 10)&#10;• Excel-Backups: plugins\sbot_excel_key_manager\data\xlsx_backups\&#10;• Claim-Log &amp; Queue: plugins\sbot_excel_key_manager\data\&#10;• Updates: plugins\sbot_excel_key_manager\updates\&lt;ver|dev-sha&gt;\&#10;• GitHub Token: plugins\sbot_excel_key_manager\data\github_token.txt"" Style=""{StaticResource HintStyle}"" LineHeight=""18""/>
               </Border>
             </StackPanel>
 
@@ -5997,7 +5997,7 @@ public class CPHInline
                 .Replace("%seconds%", "60")
                 .Replace("%currentVersion%", ScriptVersion)
                 .Replace("%latestVersion%", "1.1.0")
-                .Replace("%filePath%", @".\Streamer.bot\plugins\sbot_excel\updates\1.1.0\update.sb")
+                .Replace("%filePath%", @".\Streamer.bot\plugins\sbot_excel_key_manager\updates\1.1.0\update.sb")
                 .Replace("%url%", GitHubReleasesFallbackUrl);
             txtMsgPreview.Text = "💬 Live-Vorschau:\n" + preview;
         };

@@ -213,7 +213,7 @@ public static class Program
 
     public static int Main()
     {
-        string tmpRoot = Path.Combine(Path.GetTempPath(), "sbot_excel_test_" + Guid.NewGuid().ToString("N"));
+        string tmpRoot = Path.Combine(Path.GetTempPath(), "sbot_excel_key_manager_test_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpRoot);
 
         try

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Builds Streamer.bot v1.0.7+ Dual Packages (import.sb + update.sb) for sbot_excel
+Builds Streamer.bot v1.0.7+ Dual Packages (import.sb + update.sb) for sbot_excel_key_manager
 and syncs the inline import block in README.md.
 """
 
@@ -147,10 +147,10 @@ def main():
         raise RuntimeError("ScriptVersion not found in main.cs")
     version = m_ver.group(1)
 
-    core_group = "[sbot_excel] Excel Key Manager - Core"
-    gui_group = "[sbot_excel] Excel Key Manager - Settings GUI"
-    giveaway_group = "[sbot_excel] Excel Key Manager - Giveaway"
-    cmd_group = "[sbot_excel] Excel Key Manager"
+    core_group = "[sbot_excel_key_manager] Excel Key Manager - Core"
+    gui_group = "[sbot_excel_key_manager] Excel Key Manager - Settings GUI"
+    giveaway_group = "[sbot_excel_key_manager] Excel Key Manager - Giveaway"
+    cmd_group = "[sbot_excel_key_manager] Excel Key Manager"
 
     core_action = make_action(
         CORE_ACTION_ID,
@@ -263,7 +263,7 @@ def main():
 
     import_pkg = {
         "meta": {
-            "name": "Excel Key Manager (sbot_excel)",
+            "name": "Excel Key Manager (sbot_excel_key_manager)",
             "author": "NEoShadow02",
             "version": version,
             "description": "Modular OpenXML Excel Engine & Giveaway Key Manager with Twitch Whisper delivery and WPF Dark-Mode GUI.",
@@ -295,10 +295,10 @@ def main():
 
     update_pkg = {
         "meta": {
-            "name": "Excel Key Manager (sbot_excel) — Core Update",
+            "name": "Excel Key Manager (sbot_excel_key_manager) — Core Update",
             "author": "NEoShadow02",
             "version": version,
-            "description": "Non-destructive Core Engine update for sbot_excel.",
+            "description": "Non-destructive Core Engine update for sbot_excel_key_manager.",
             "autoRunAction": None,
             "minimumVersion": None,
         },
