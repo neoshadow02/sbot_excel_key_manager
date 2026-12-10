@@ -6315,6 +6315,8 @@ public class CPHInline
         btnCheckNow.Click += delegate { runAsyncUpdateCheck(rbChanDev.IsChecked == true ? "dev" : "stable", true); };
         runAsyncUpdateCheck(rbChanDev.IsChecked == true ? "dev" : "stable", false);
 
+        Action saveGuiSettingsSilent = null;
+
         btnDlUpdate.Click += delegate
         {
             string selChan = rbChanDev.IsChecked == true ? "dev" : "stable";
@@ -6332,12 +6334,18 @@ public class CPHInline
                         btnDlUpdate.IsEnabled = true;
                         if (dl.Success)
                         {
+                            if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                            {
+                                try { Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8)); } catch { }
+                            }
+                            if (saveGuiSettingsSilent != null) saveGuiSettingsSilent();
                             styleUpdateBanner("ok");
-                            string clipNote = dl.CopiedToClipboard ? " & in Zwischenablage kopiert" : "";
-                            string msg = $"Update v{dl.DisplayVersion} gespeichert ({FormatChatSafePath(dl.FilePath, false)}){clipNote}!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.";
-                            txtUpdBannerStatus.Text = $"Heruntergeladen: v{dl.DisplayVersion}";
-                            setStatus($"Update v{dl.DisplayVersion} bereit.", brush(34, 197, 94));
+                            string version = "v" + dl.DisplayVersion;
+                            string msg = "Update " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.";
+                            txtUpdBannerStatus.Text = $"Heruntergeladen: {version}";
+                            setStatus($"Update {version} bereit.", brush(34, 197, 94));
                             MessageBox.Show(win, msg, "Update heruntergeladen", MessageBoxButton.OK, MessageBoxImage.Information);
+                            win.Close();
                         }
                         else
                         {
@@ -6382,15 +6390,25 @@ public class CPHInline
                         txtUpdBannerVer.Text = $"v{ScriptVersion} (STABLE)";
                         if (dl.Success)
                         {
+                            if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                            {
+                                try { Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8)); } catch { }
+                            }
+                            if (saveGuiSettingsSilent != null) saveGuiSettingsSilent();
                             styleUpdateBanner("ok");
-                            txtUpdBannerStatus.Text = $"Stable-Rollback v{dl.DisplayVersion} bereit.";
-                            setStatus($"Stable-Rollback v{dl.DisplayVersion} gespeichert.", brush(34, 197, 94));
+                            string version = "v" + dl.DisplayVersion;
+                            string msg = "Rollback auf " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.";
+                            txtUpdBannerStatus.Text = $"Stable-Rollback {version} bereit.";
+                            setStatus($"Stable-Rollback {version} gespeichert.", brush(34, 197, 94));
+                            MessageBox.Show(win, msg, "Stable Rollback bereit", MessageBoxButton.OK, MessageBoxImage.Information);
+                            win.Close();
                         }
                         else
                         {
                             styleUpdateBanner("outdated");
                             txtUpdBannerStatus.Text = "Rollback fehlgeschlagen: " + dl.ErrorMessage;
                             setStatus("Rollback fehlgeschlagen.", brush(239, 68, 68));
+                            MessageBox.Show(win, "Rollback fehlgeschlagen:\n" + dl.ErrorMessage, "Rollback fehlgeschlagen", MessageBoxButton.OK, MessageBoxImage.Warning);
                         }
                     }));
                 }
@@ -6612,6 +6630,22 @@ public class CPHInline
             bindToUi(working);
             applyChanBadge(working.UpdateChannel);
             setStatus("↺ Standardwerte gespeichert (+ Backup) & live synchronisiert.", brush(34, 197, 94));
+        };
+
+        saveGuiSettingsSilent = delegate
+        {
+            PluginSettings toSave = captureDraftSettings();
+            toSave.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : "de";
+            toSave.UpdateChannel = rbChanDev.IsChecked == true ? "dev" : "stable";
+            toSave.CheckForUpdates = chkAutoUpd.IsChecked == true;
+            toSave.UpdateNotifyChat = chkNotifyChat.IsChecked == true;
+            toSave.DebugMode = chkDebug.IsChecked == true;
+            toSave.CustomMessages = new Dictionary<string, string>(working.CustomMessages, StringComparer.Ordinal);
+            if (SaveSettings(toSave))
+            {
+                working = toSave.Clone();
+                if (HasSettingsFile()) lastKnownSettingsWriteUtc = File.GetLastWriteTimeUtc(GetSettingsFilePath());
+            }
         };
 
         btnSave.Click += delegate
