@@ -65,6 +65,9 @@ public class CPHInline
     private const string GitHubDevBranchUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/tree/dev";
     private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/";
     private const string GitHubRawFileUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/{1}";
+    private const bool RequireSha256Verification = true; // Strict supply-chain integrity check against SHA256SUMS
+    private const string Sha256SumsFileName = "SHA256SUMS";
+    private const int MaxSha256SumsBytes = 64 * 1024;
     private const string GitHubDevCommitsListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits?sha=dev&per_page=20";
     private const string GitHubReleasesListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases?per_page=15";
     private const string GitHubDevCommitsWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
@@ -1641,6 +1644,124 @@ public class CPHInline
         return histEntry;
     }
 
+    public class KeyReleaseResult
+    {
+        public bool Success { get; set; }
+        public bool ExcelSynced { get; set; }
+        public bool Queued { get; set; }
+        public string Message { get; set; } = "";
+    }
+
+    protected KeyReleaseResult ReleaseClaimedKey(
+        PluginSettings settings,
+        KeyInventorySnapshot inv,
+        int rowIndex,
+        string key,
+        string game,
+        string previousWinner)
+    {
+        var res = new KeyReleaseResult();
+        if (settings == null || inv == null || !inv.Success || rowIndex <= 0)
+        {
+            res.Message = "Ungültige Key- oder Excel-Konfiguration.";
+            return res;
+        }
+
+        // 1. Remove from local claimed ledger so the key is immediately selectable again
+        UnmarkKeyInLedger(settings.ExcelFilePath, inv.ResolvedSheetName, rowIndex, key);
+
+        // 2. Remove any pending writes for this exact row so an old queued claim cannot overwrite the release
+        RemovePendingWritesForRow(settings.ExcelFilePath, inv.ResolvedSheetName, rowIndex);
+
+        // 3. Clear User & Used columns in Excel (or queue empty write if Excel is locked)
+        var updates = new List<ExcelCellUpdate>
+        {
+            new ExcelCellUpdate(rowIndex, inv.EffectiveColUser, ""),
+            new ExcelCellUpdate(rowIndex, inv.EffectiveColUsed, "")
+        };
+
+        ExcelWriteResult writeRes = ExcelWorkbookEngine.ApplyCellUpdates(
+            settings.ExcelFilePath,
+            inv.ResolvedSheetName,
+            updates,
+            GetXlsxBackupsDirectory(),
+            settings.MaxXlsxBackups,
+            GetUtcNow());
+
+        if (!writeRes.Success)
+        {
+            EnqueuePendingWrite(new PendingExcelWrite
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                CreatedUtc = GetUtcNow().ToString("o", CultureInfo.InvariantCulture),
+                XlsxPath = settings.ExcelFilePath,
+                SheetName = inv.ResolvedSheetName,
+                RowIndex = rowIndex,
+                UserColumn = inv.EffectiveColUser,
+                UserValue = "",
+                UsedColumn = inv.EffectiveColUsed,
+                UsedValue = "",
+                ClaimHistoryId = "",
+                Game = game ?? ""
+            });
+            res.Queued = true;
+            CPH.LogWarn($"{LogTag} Excel key release deferred to pending queue (Row {rowIndex}, Locked={writeRes.FileLocked}): {SanitizeLogText(writeRes.ErrorMessage)}");
+        }
+
+        // 4. Mark matching Claim-Log entries as released
+        MarkClaimHistoryReleased(rowIndex, key, writeRes.Success);
+
+        // 5. Refresh runtime counters
+        KeyInventorySnapshot refreshed = LoadKeyInventory(settings);
+        if (refreshed.Success)
+        {
+            SetVar(VarAvailableKeysCount, refreshed.AvailableCount.ToString(CultureInfo.InvariantCulture));
+            SetVar(VarUsedKeysCount, refreshed.UsedCount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        string loggedKey = settings.MaskKeysInLog ? MaskKey(key) : (key ?? "");
+        CPH.LogInfo($"{LogTag} Key released (Row={rowIndex}, Game='{SanitizeLogText(game)}', PrevUser='{SanitizeLogText(previousWinner)}', Key={loggedKey}, ExcelSynced={writeRes.Success}).");
+
+        res.Success = true;
+        res.ExcelSynced = writeRes.Success;
+        res.Message = writeRes.Success
+            ? $"Key '{game}' (Zeile {rowIndex}) wurde wieder freigegeben."
+            : $"Key '{game}' (Zeile {rowIndex}) im Ledger freigegeben; Excel-Freigabe in Warteschlange ({SanitizeLogText(writeRes.ErrorMessage)}).";
+        return res;
+    }
+
+    protected KeyReleaseResult PrepareKeyForReraffle(
+        PluginSettings settings,
+        KeyInventorySnapshot inv,
+        int rowIndex,
+        string key,
+        string game,
+        string previousWinner,
+        bool currentlyUsed)
+    {
+        KeyReleaseResult res = new KeyReleaseResult { Success = true, ExcelSynced = true };
+        if (currentlyUsed)
+        {
+            res = ReleaseClaimedKey(settings, inv, rowIndex, key, game, previousWinner);
+            if (!res.Success) return res;
+        }
+
+        string prizeName = !string.IsNullOrWhiteSpace(game) ? game.Trim() : "Game Key";
+        SetVar(VarNextPrize, prizeName);
+        CPH.SetArgument("excelNextPrize", prizeName);
+        CPH.SetArgument("giveawayPrize", prizeName);
+        CPH.SetArgument("excelReraffleRow", rowIndex);
+
+        CPH.LogInfo($"{LogTag} Key prepared for re-raffle (Row={rowIndex}, Prize='{SanitizeLogText(prizeName)}', Released={currentlyUsed}).");
+
+        res.Message = currentlyUsed
+            ? (res.ExcelSynced
+                ? $"Key '{prizeName}' (Zeile {rowIndex}) wurde freigegeben und als nächster Giveaway-Preis gesetzt."
+                : $"Key '{prizeName}' (Zeile {rowIndex}) freigegeben (Excel in Warteschlange) und als nächster Giveaway-Preis gesetzt.")
+            : $"Key '{prizeName}' (Zeile {rowIndex}) wurde als nächster Giveaway-Preis gesetzt.";
+        return res;
+    }
+
     protected virtual bool SendWhisperSafe(string userLogin, string message, bool useBotAccount)
     {
         if (string.IsNullOrWhiteSpace(userLogin) || string.IsNullOrWhiteSpace(message))
@@ -1809,6 +1930,31 @@ public class CPHInline
         }
     }
 
+    private void UnmarkKeyInLedger(string xlsxPath, string sheetName, int rowIndex, string key)
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                ClaimedLedgerData ledger = LoadClaimedLedger();
+                string prefix = NormalizeLedgerFileKey(xlsxPath, sheetName);
+                string rowId = prefix + "#" + rowIndex.ToString(CultureInfo.InvariantCulture);
+                bool changed = ledger.ClaimedRows.Remove(rowId);
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    if (ledger.ClaimedKeys.Remove(ComputeShortHash(key)))
+                        changed = true;
+                }
+                if (changed)
+                    WriteJsonAtomic(GetClaimedLedgerFilePath(), ledger);
+            }
+            catch (Exception ex)
+            {
+                CPH.LogWarn($"{LogTag} Failed to remove key from claimed ledger: {SanitizeLogText(ex.Message)}");
+            }
+        }
+    }
+
     private List<PendingExcelWrite> LoadPendingWrites()
     {
         lock (StateLock)
@@ -1844,6 +1990,32 @@ public class CPHInline
             list.Add(item);
             SavePendingWrites(list);
             SetVar(VarPendingWritesCount, list.Count.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void RemovePendingWritesForRow(string xlsxPath, string sheetName, int rowIndex)
+    {
+        lock (StateLock)
+        {
+            List<PendingExcelWrite> list = LoadPendingWrites();
+            int removed = 0;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                PendingExcelWrite p = list[i];
+                if (p != null &&
+                    p.RowIndex == rowIndex &&
+                    string.Equals(p.XlsxPath ?? "", xlsxPath ?? "", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(p.SheetName ?? "", sheetName ?? "", StringComparison.OrdinalIgnoreCase))
+                {
+                    list.RemoveAt(i);
+                    removed++;
+                }
+            }
+            if (removed > 0)
+            {
+                SavePendingWrites(list);
+                SetVar(VarPendingWritesCount, list.Count.ToString(CultureInfo.InvariantCulture));
+            }
         }
     }
 
@@ -1898,6 +2070,31 @@ public class CPHInline
                     {
                         list[i].ExcelSynced = true;
                         list[i].ExcelNote = "Nachgetragen (Flush)";
+                        changed = true;
+                    }
+                }
+                if (changed) WriteJsonAtomic(GetClaimHistoryFilePath(), list);
+            }
+            catch { }
+        }
+    }
+
+    private void MarkClaimHistoryReleased(int rowIndex, string key, bool excelSynced)
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                List<ClaimHistoryEntry> list = LoadClaimHistory();
+                bool changed = false;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    bool rowMatch = rowIndex > 0 && list[i].RowIndex == rowIndex;
+                    bool keyMatch = !string.IsNullOrWhiteSpace(key) && string.Equals(list[i].Key ?? "", key, StringComparison.Ordinal);
+                    if (rowMatch || keyMatch)
+                    {
+                        list[i].ExcelSynced = excelSynced;
+                        list[i].ExcelNote = excelSynced ? "Wieder freigegeben" : "Freigabe in Warteschlange";
                         changed = true;
                     }
                 }
@@ -3109,6 +3306,18 @@ public class CPHInline
             return dl;
         }
 
+        if (RequireSha256Verification)
+        {
+            string shaFileName = targetFileKind == "update" ? "update.sb" : "import.sb";
+            string sumsUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(info.RefForRaw), Sha256SumsFileName);
+            string sumsContent = HttpGetBounded(sumsUrl, "raw.githubusercontent.com", "text/plain", UpdateCheckTimeoutMs, MaxSha256SumsBytes);
+            if (!VerifyPayloadSha256(importContent, shaFileName, sumsContent, out string shaError))
+            {
+                dl.ErrorMessage = "SHA-256-Prüfung fehlgeschlagen: " + shaError;
+                return dl;
+            }
+        }
+
         EnsurePluginDirectoryAndReadmeLink();
 
         string updatesBaseDir = Path.GetFullPath(GetUpdateOutputDirectory());
@@ -3625,6 +3834,61 @@ public class CPHInline
             }
             return Encoding.UTF8.GetString(ms.ToArray());
         }
+    }
+
+    private bool VerifyPayloadSha256(string payloadText, string expectedFileName, string sha256SumsContent, out string error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(sha256SumsContent))
+        {
+            error = "SHA256SUMS fehlt oder konnte nicht geladen werden.";
+            return false;
+        }
+
+        string expectedHash = null;
+        string[] lines = sha256SumsContent.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal))
+                continue;
+
+            int sep = line.IndexOfAny(new char[] { ' ', '\t' });
+            if (sep <= 0)
+                continue;
+
+            string hashPart = line.Substring(0, sep).Trim().ToLowerInvariant();
+            string namePart = line.Substring(sep).Trim().TrimStart('*');
+            if (string.Equals(Path.GetFileName(namePart), expectedFileName, StringComparison.OrdinalIgnoreCase) &&
+                hashPart.Length == 64)
+            {
+                expectedHash = hashPart;
+                break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(expectedHash))
+        {
+            error = "Kein SHA-256-Eintrag für '" + expectedFileName + "' in SHA256SUMS gefunden.";
+            return false;
+        }
+
+        using (var sha = SHA256.Create())
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(payloadText ?? "");
+            byte[] hash = sha.ComputeHash(bytes);
+            var sb = new StringBuilder(64);
+            for (int i = 0; i < hash.Length; i++)
+                sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+            string actualHash = sb.ToString();
+
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Hash-Abweichung für '" + expectedFileName + "' (erwartet: " + expectedHash.Substring(0, 12) + "..., erhalten: " + actualHash.Substring(0, 12) + "...).";
+                return false;
+            }
+        }
+        return true;
     }
 
     private bool ValidateStreamerBotImportPayload(string importContent, out string error)
@@ -5026,9 +5290,11 @@ public class CPHInline
                 <Button x:Name=""BtnManualGiveSelected"" Content=""🎁 Ausgewählten / Zufälligen Key whispern"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,12""/>
 
                 <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-                <TextBlock Text=""CLAIM-LOG NACHVERSAND"" Style=""{StaticResource CardTitleStyle}""/>
+                <TextBlock Text=""KEY-AKTIONEN &amp; CLAIM-LOG"" Style=""{StaticResource CardTitleStyle}""/>
                 <TextBlock x:Name=""TxtSelectedKeyDetail"" Text=""Wähle links einen Eintrag aus."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
-                <Button x:Name=""BtnResendWhisper"" Content=""🔁 Whisper erneut senden (Claim-Log)"" Style=""{StaticResource GreenButton}""/>
+                <Button x:Name=""BtnResendWhisper"" Content=""🔁 Whisper erneut senden (Claim-Log)"" Style=""{StaticResource GreenButton}"" Margin=""0,0,0,8""/>
+                <Button x:Name=""BtnReleaseKey"" Content=""🔓 Key wieder freigeben"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8"" ToolTip=""Entfernt User &amp; Used in Excel sowie die Sperre im Ledger, sodass der Key wieder frei ist.""/>
+                <Button x:Name=""BtnReraffleKey"" Content=""🎲 Key erneut verlosen"" Style=""{StaticResource PrimaryButton}"" ToolTip=""Gibt den Key (falls vergeben) wieder frei und setzt ihn als nächsten Giveaway-Preis (oder gibt ihn direkt an den oben eingetragenen User aus).""/>
               </StackPanel>
 
               <TextBlock DockPanel.Dock=""Bottom"" Text=""Hinweis: Alle ausgegebenen Keys werden lokal in claim_history.json protokolliert."" Style=""{StaticResource HintStyle}""/>
@@ -5626,6 +5892,8 @@ public class CPHInline
         var btnManualGiveSelected = (Button)win.FindName("BtnManualGiveSelected");
         var txtSelectedKeyDetail = (TextBlock)win.FindName("TxtSelectedKeyDetail");
         var btnResendWhisper = (Button)win.FindName("BtnResendWhisper");
+        var btnReleaseKey = (Button)win.FindName("BtnReleaseKey");
+        var btnReraffleKey = (Button)win.FindName("BtnReraffleKey");
 
         cmbKeyViewFilter.Items.Add("Freie Keys (1 bis N)");
         cmbKeyViewFilter.Items.Add("Vergebene Keys");
@@ -5861,6 +6129,180 @@ public class CPHInline
 
             bool ok = SendWhisperSafe(h.WinnerLogin, msg, draft.WhisperUseBotAccount);
             setStatus(ok ? $"🔁 Whisper erneut an {h.WinnerDisplay} gesendet." : $"⚠️ Whisper-Nachversand an {h.WinnerDisplay} fehlgeschlagen.", ok ? brush(34, 197, 94) : brush(239, 68, 68));
+        };
+
+        btnReleaseKey.Click += delegate
+        {
+            int filterIdx = cmbKeyViewFilter.SelectedIndex;
+            int idx = listKeysView.SelectedIndex;
+            if (idx < 0)
+            {
+                MessageBox.Show(win, "Bitte wähle zuerst links einen vergebenen Key oder einen Claim-Log-Eintrag aus.", "Key wieder freigeben", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (filterIdx == 0)
+            {
+                MessageBox.Show(win, "Der ausgewählte Key ist bereits frei.", "Key wieder freigeben", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int rowIndex = 0;
+            string keyVal = "";
+            string gameVal = "";
+            string prevUser = "";
+            if (filterIdx == 1 && idx < displayedKeys.Count)
+            {
+                KeyEntry e = displayedKeys[idx];
+                rowIndex = e.RowIndex;
+                keyVal = e.Key;
+                gameVal = e.Game;
+                prevUser = e.User;
+            }
+            else if (filterIdx == 2 && idx < displayedHistory.Count)
+            {
+                ClaimHistoryEntry h = displayedHistory[idx];
+                rowIndex = h.RowIndex;
+                keyVal = h.Key;
+                gameVal = h.Game;
+                prevUser = h.WinnerDisplay;
+            }
+            else
+            {
+                return;
+            }
+
+            MessageBoxResult confirm = MessageBox.Show(
+                win,
+                $"Soll der Key für '{gameVal}' (Zeile {rowIndex}, bisheriger Gewinner: '{prevUser}') wirklich wieder freigegeben werden?\n\nUser und Used-Markierung werden in Excel geleert und die Ledger-Sperre wird entfernt.",
+                "Key wieder freigeben",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            PluginSettings draft = captureDraftSettings();
+            KeyInventorySnapshot inv = LoadKeyInventory(draft);
+            if (!inv.Success)
+            {
+                MessageBox.Show(win, "Excel konnte nicht geladen werden: " + inv.ErrorMessage, "Key wieder freigeben", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            KeyReleaseResult rel = ReleaseClaimedKey(draft, inv, rowIndex, keyVal, gameVal, prevUser);
+            reloadKeyInventoryUi();
+            setStatus((rel.ExcelSynced ? "🔓 " : "⏳ ") + rel.Message, rel.ExcelSynced ? brush(34, 197, 94) : brush(245, 158, 11));
+        };
+
+        btnReraffleKey.Click += delegate
+        {
+            int filterIdx = cmbKeyViewFilter.SelectedIndex;
+            int idx = listKeysView.SelectedIndex;
+            if (idx < 0)
+            {
+                MessageBox.Show(win, "Bitte wähle zuerst links einen Key (frei, vergeben oder Claim-Log) aus.", "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int rowIndex = 0;
+            string keyVal = "";
+            string gameVal = "";
+            string prevUser = "";
+            bool currentlyUsed = false;
+
+            if (filterIdx != 2 && idx < displayedKeys.Count)
+            {
+                KeyEntry e = displayedKeys[idx];
+                rowIndex = e.RowIndex;
+                keyVal = e.Key;
+                gameVal = e.Game;
+                prevUser = e.User;
+                currentlyUsed = !e.IsAvailable;
+            }
+            else if (filterIdx == 2 && idx < displayedHistory.Count)
+            {
+                ClaimHistoryEntry h = displayedHistory[idx];
+                rowIndex = h.RowIndex;
+                keyVal = h.Key;
+                gameVal = h.Game;
+                prevUser = h.WinnerDisplay;
+                currentlyUsed = true;
+            }
+            else
+            {
+                return;
+            }
+
+            PluginSettings draft = captureDraftSettings();
+            KeyInventorySnapshot inv = LoadKeyInventory(draft);
+            if (!inv.Success)
+            {
+                MessageBox.Show(win, "Excel konnte nicht geladen werden: " + inv.ErrorMessage, "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string targetUser = (txtManualUser.Text ?? "").Trim();
+            bool directDeliver = false;
+            if (!string.IsNullOrEmpty(targetUser))
+            {
+                MessageBoxResult choice = MessageBox.Show(
+                    win,
+                    $"Key '{gameVal}' (Zeile {rowIndex}) erneut verlosen:\n\n" +
+                    $"• JA: Key {(currentlyUsed ? "freigeben und " : "")}sofort an '{targetUser}' ausgeben & whispern.\n" +
+                    $"• NEIN: Key {(currentlyUsed ? "freigeben und " : "")}als nächsten Giveaway-Preis (SBOT_EXCEL_next_prize) setzen.\n" +
+                    "• ABBRECHEN: Keine Änderung.",
+                    "Key erneut verlosen",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel) return;
+                directDeliver = (choice == MessageBoxResult.Yes);
+            }
+            else
+            {
+                MessageBoxResult confirm = MessageBox.Show(
+                    win,
+                    $"Soll der Key '{gameVal}' (Zeile {rowIndex}) {(currentlyUsed ? "wieder freigegeben und " : "")}als nächster Giveaway-Preis (SBOT_EXCEL_next_prize) gesetzt werden?\n\nDu kannst anschließend direkt ein neues Giveaway starten.",
+                    "Key erneut verlosen",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes) return;
+            }
+
+            KeyReleaseResult prep = PrepareKeyForReraffle(draft, inv, rowIndex, keyVal, gameVal, prevUser, currentlyUsed);
+            if (!prep.Success)
+            {
+                MessageBox.Show(win, prep.Message, "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (directDeliver)
+            {
+                KeyInventorySnapshot invAfter = LoadKeyInventory(draft);
+                KeyEntry chosen = null;
+                if (invAfter.Success)
+                {
+                    for (int i = 0; i < invAfter.AvailableEntries.Count; i++)
+                    {
+                        if (invAfter.AvailableEntries[i].RowIndex == rowIndex)
+                        {
+                            chosen = invAfter.AvailableEntries[i];
+                            break;
+                        }
+                    }
+                }
+                if (chosen == null)
+                {
+                    reloadKeyInventoryUi();
+                    setStatus("⚠️ Key konnte nach Freigabe nicht erneut geladen werden (evtl. Excel gesperrt).", brush(245, 158, 11));
+                    return;
+                }
+                ClaimHistoryEntry delivered = DeliverKeyToWinner(draft, invAfter, chosen, targetUser, targetUser.ToLowerInvariant(), "", "reraffle_gui", chosen.AvailableNumber, draft.Language);
+                reloadKeyInventoryUi();
+                setStatus($"🎲 Key '{delivered.Game}' erneut verlost an {delivered.WinnerDisplay} (Whisper={(delivered.WhisperSent ? "OK" : "FAIL")}).", delivered.WhisperSent ? brush(34, 197, 94) : brush(245, 158, 11));
+            }
+            else
+            {
+                reloadKeyInventoryUi();
+                setStatus("🎲 " + prep.Message, prep.ExcelSynced ? brush(34, 197, 94) : brush(245, 158, 11));
+            }
         };
 
         onKeysTabSelected = delegate { reloadKeyInventoryUi(); };

@@ -89,6 +89,14 @@ public class TestablePlugin : CPHInline
     public PluginSettings LoadSettingsForTest(bool force = false) { return LoadSettings(force); }
     public KeyInventorySnapshot LoadInventoryForTest(PluginSettings s) { return LoadKeyInventory(s); }
     public int FlushForTest(PluginSettings s, out string msg) { return FlushPendingWrites(s, out msg); }
+    public KeyReleaseResult ReleaseKeyForTest(PluginSettings s, KeyInventorySnapshot inv, int rowIndex, string key, string game, string prevUser)
+    {
+        return ReleaseClaimedKey(s, inv, rowIndex, key, game, prevUser);
+    }
+    public KeyReleaseResult PrepareReraffleForTest(PluginSettings s, KeyInventorySnapshot inv, int rowIndex, string key, string game, string prevUser, bool currentlyUsed)
+    {
+        return PrepareKeyForReraffle(s, inv, rowIndex, key, game, prevUser, currentlyUsed);
+    }
 }
 
 public static class Program
@@ -357,6 +365,23 @@ public static class Program
             plugin.CPH.Args["isFromSharedChatGuest"] = "true";
             plugin.CheckUpdateManual();
             Assert(plugin.CPH.SentMessages.Count == 1 && plugin.CPH.SentMessages[0].IndexOf("Broadcaster", StringComparison.OrdinalIgnoreCase) >= 0, "Shared Chat guest blocked from broadcaster-only !excelUpdate");
+
+            // 8. Release Key & Re-Raffle Key (unlocked + locked Excel)
+            var invBeforeRelease = plugin.LoadInventoryForTest(settings);
+            int availBeforeRelease = invBeforeRelease.AvailableCount;
+            var relRes = plugin.ReleaseKeyForTest(settings, invBeforeRelease, 6, "KEY-CCC-333", "Hades", "PickerUser");
+            Assert(relRes.Success && relRes.ExcelSynced && !relRes.Queued, "ReleaseClaimedKey succeeds and syncs to Excel");
+            Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "E6", out errRead) == "", "Excel E6 cleared after key release");
+            Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "F6", out errRead) == "", "Excel F6 cleared after key release");
+            var invAfterRelease = plugin.LoadInventoryForTest(settings);
+            Assert(invAfterRelease.AvailableCount == availBeforeRelease + 1, "Available keys count incremented after release");
+
+            // PrepareKeyForReraffle on a used key (Row 2)
+            var reraffleRes = plugin.PrepareReraffleForTest(settings, invAfterRelease, 2, "KEY-AAA-111", "Hollow Knight", "WinnerOne", true);
+            Assert(reraffleRes.Success && reraffleRes.ExcelSynced, "PrepareKeyForReraffle releases used key and sets next prize");
+            Assert((plugin.CPH.Args["excelNextPrize"] as string) == "Hollow Knight", "PrepareKeyForReraffle sets excelNextPrize to Hollow Knight");
+            Assert((plugin.CPH.Args["giveawayPrize"] as string) == "Hollow Knight", "PrepareKeyForReraffle sets giveawayPrize to Hollow Knight");
+            Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "F2", out errRead) == "", "Excel F2 cleared after re-raffle prep");
 
             Console.WriteLine($"\n=== TEST SUMMARY: {_passed} passed, {_failed} failed ===");
             return _failed == 0 ? 0 : 1;

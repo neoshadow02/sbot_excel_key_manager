@@ -112,6 +112,11 @@ namespace System.Windows
             return MessageBoxResult.OK;
         }
     }
+
+    public static class Clipboard
+    {
+        public static void SetText(string text) { }
+    }
 }
 
 namespace System.Windows.Controls
