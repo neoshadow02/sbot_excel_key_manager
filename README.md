@@ -88,3 +88,6 @@ python3 scripts/build_export.py
 # C# 7.3 Unit- & OpenXML-Roundtrip-Tests ausführen
 dotnet run --project tests/SbotExcelTests.csproj --configuration Release
 ```
+
+### 🔐 Integritätsprüfung (SHA256SUMS)
+- Jeder Download von [import.sb](import.sb) oder [update.sb](update.sb) wird vom C#-Updater automatisch gegen die zugehörige [SHA256SUMS](SHA256SUMS) vom selben Release-Tag bzw. Commit-SHA geprüft. Bei einer Hash-Abweichung oder fehlender Prüfsumme wird der Download aus Sicherheitsgründen abgebrochen.
