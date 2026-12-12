@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "repo": "sbot_excel_key_manager",
+  "owner": "neoshadow02",
+  "name": "Excel Key Manager",
+  "icon": "🔑",
+  "category": "Utilities",
+  "description": "Verwaltet Game-Keys aus Excel/CSV-Tabellen und versendet gewonnene Keys automatisch per Whisper an Giveaway-Gewinner.",
+  "author": "neoshadow02",
+  "license": "MIT",
+  "version": "1.0.0-dev",
+  "visibility": "public",
+  "minStreamerBotVersion": "1.0.7",
+  "requires": {
+    "plugins": [],
+    "obs": false,
+    "ttsEngine": false,
+    "os": "windows"
+  },
+  "channels": {
+    "stable": "main",
+    "dev": "dev"
+  },
+  "packages": {
+    "import": "import.sb",
+    "update": "update.sb",
+    "sums": "SHA256SUMS"
+  },
+  "openGuiAction": "[Excel Key Manager] - Settings GUI - Open GUI",
+  "vars": {
+    "scriptVersion": "SBOT_EXCEL_script_version",
+    "updateChannel": "SBOT_EXCEL_excelUpdateChannel",
+    "installedDevSha": "SBOT_EXCEL_installed_dev_sha",
+    "language": "SBOT_EXCEL_excelLanguage"
+  },
+  "hasOverlay": false,
+  "tags": [
+    "keys",
+    "excel",
+    "giveaway",
+    "whisper"
+  ]
+}
