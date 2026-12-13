@@ -101,7 +101,8 @@ public class CPHInline
     private const int MaxImportDownloadBytes = 2 * 1024 * 1024;
     private const int MaxImportDecompressedBytes = 4 * 1024 * 1024;
 
-    private const string GlobalPrefix = "SBOT_EXCEL_";
+    private const string GlobalPrefix = "sbot_excel_key_manager_";
+    private const string LegacyGlobalPrefix = "SBOT_EXCEL_";
     private const string VarLanguage = GlobalPrefix + "excelLanguage";
     private const string VarCheckForUpdates = GlobalPrefix + "excelCheckForUpdates";
     private const string VarUpdateNotifyChat = GlobalPrefix + "excelUpdateNotifyChat";
@@ -2462,18 +2463,36 @@ public class CPHInline
         }
     }
 
+    private string GetLegacyOrCurrentGlobal(string unifiedKey)
+    {
+        string v = GetGlobalStringRaw(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringRaw(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
+    private string GetLegacyOrCurrentGlobalPreserveSpaces(string unifiedKey)
+    {
+        string v = GetGlobalStringPreserveSpaces(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
     protected bool HasLegacySettings()
     {
-        if (!string.IsNullOrEmpty(GetGlobalStringRaw(VarLanguage))) return true;
-        if (!string.IsNullOrEmpty(GetGlobalStringRaw(VarCheckForUpdates))) return true;
-        if (!string.IsNullOrEmpty(GetGlobalStringRaw(VarUpdateNotifyChat))) return true;
-        if (!string.IsNullOrEmpty(GetGlobalStringRaw(VarUpdateChannel))) return true;
-        if (!string.IsNullOrEmpty(GetGlobalStringRaw(VarExcelFilePath))) return true;
+        if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(VarLanguage))) return true;
+        if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(VarCheckForUpdates))) return true;
+        if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(VarUpdateNotifyChat))) return true;
+        if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(VarUpdateChannel))) return true;
+        if (!string.IsNullOrEmpty(GetLegacyOrCurrentGlobal(VarExcelFilePath))) return true;
 
         for (int i = 0; i < CustomMessageKeys.Length; i++)
         {
             string key = CustomMessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) &&
                 !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal) &&
                 !string.Equals(val, GetBuiltInMessage(key, "en"), StringComparison.Ordinal))
@@ -2488,25 +2507,25 @@ public class CPHInline
     {
         if (target == null) return;
 
-        string legacyLang = GetGlobalStringRaw(VarLanguage);
+        string legacyLang = GetLegacyOrCurrentGlobal(VarLanguage);
         if (!string.IsNullOrEmpty(legacyLang)) target.Language = NormalizeLanguage(legacyLang);
 
-        string legacyCheck = GetGlobalStringRaw(VarCheckForUpdates);
+        string legacyCheck = GetLegacyOrCurrentGlobal(VarCheckForUpdates);
         if (!string.IsNullOrEmpty(legacyCheck)) target.CheckForUpdates = ParseBoolLoose(legacyCheck, true);
 
-        string legacyNotify = GetGlobalStringRaw(VarUpdateNotifyChat);
+        string legacyNotify = GetLegacyOrCurrentGlobal(VarUpdateNotifyChat);
         if (!string.IsNullOrEmpty(legacyNotify)) target.UpdateNotifyChat = ParseBoolLoose(legacyNotify, true);
 
-        string legacyChan = GetGlobalStringRaw(VarUpdateChannel);
+        string legacyChan = GetLegacyOrCurrentGlobal(VarUpdateChannel);
         if (!string.IsNullOrEmpty(legacyChan)) target.UpdateChannel = NormalizeUpdateChannel(legacyChan);
 
-        string legacyFile = GetGlobalStringRaw(VarExcelFilePath);
+        string legacyFile = GetLegacyOrCurrentGlobal(VarExcelFilePath);
         if (!string.IsNullOrEmpty(legacyFile)) target.ExcelFilePath = legacyFile;
 
-        string legacySheet = GetGlobalStringRaw(VarExcelSheetName);
+        string legacySheet = GetLegacyOrCurrentGlobal(VarExcelSheetName);
         if (!string.IsNullOrEmpty(legacySheet)) target.SheetName = legacySheet;
 
-        string legacyMode = GetGlobalStringRaw(VarSelectionMode);
+        string legacyMode = GetLegacyOrCurrentGlobal(VarSelectionMode);
         if (!string.IsNullOrEmpty(legacyMode)) target.SelectionMode = NormalizeSelectionMode(legacyMode);
 
         if (target.CustomMessages == null)
@@ -2515,7 +2534,7 @@ public class CPHInline
         for (int i = 0; i < CustomMessageKeys.Length; i++)
         {
             string key = CustomMessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) &&
                 !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal) &&
                 !string.Equals(val, GetBuiltInMessage(key, "en"), StringComparison.Ordinal))
@@ -6282,7 +6301,7 @@ public class CPHInline
                     win,
                     $"Key '{gameVal}' (Zeile {rowIndex}) erneut verlosen:\n\n" +
                     $"• JA: Key {(currentlyUsed ? "freigeben und " : "")}sofort an '{targetUser}' ausgeben & whispern.\n" +
-                    $"• NEIN: Key {(currentlyUsed ? "freigeben und " : "")}als nächsten Giveaway-Preis (SBOT_EXCEL_next_prize) setzen.\n" +
+                    $"• NEIN: Key {(currentlyUsed ? "freigeben und " : "")}als nächsten Giveaway-Preis (sbot_excel_key_manager_next_prize) setzen.\n" +
                     "• ABBRECHEN: Keine Änderung.",
                     "Key erneut verlosen",
                     MessageBoxButton.YesNoCancel,
@@ -6294,7 +6313,7 @@ public class CPHInline
             {
                 MessageBoxResult confirm = MessageBox.Show(
                     win,
-                    $"Soll der Key '{gameVal}' (Zeile {rowIndex}) {(currentlyUsed ? "wieder freigegeben und " : "")}als nächster Giveaway-Preis (SBOT_EXCEL_next_prize) gesetzt werden?\n\nDu kannst anschließend direkt ein neues Giveaway starten.",
+                    $"Soll der Key '{gameVal}' (Zeile {rowIndex}) {(currentlyUsed ? "wieder freigegeben und " : "")}als nächster Giveaway-Preis (sbot_excel_key_manager_next_prize) gesetzt werden?\n\nDu kannst anschließend direkt ein neues Giveaway starten.",
                     "Key erneut verlosen",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
