@@ -942,6 +942,22 @@ public class CPHInline
         public string PickCommand { get; set; } = "!pick";
     }
 
+    private bool IsDebugModeEnabled()
+    {
+        try
+        {
+            PluginSettings s = LoadSettings();
+            return s != null && s.DebugMode;
+        }
+        catch { return false; }
+    }
+
+    private void LogDebug(string message)
+    {
+        if (string.IsNullOrEmpty(message) || !IsDebugModeEnabled()) return;
+        try { CPH.LogInfo($"{LogTag} [DEBUG] {SanitizeLogText(message)}"); } catch { }
+    }
+
     // -------------------------------------------------------------------------
     // STREAMER.BOT ENTRY POINTS
     // -------------------------------------------------------------------------
@@ -950,6 +966,7 @@ public class CPHInline
         try
         {
             string action = GetArgString("excelAction").ToLowerInvariant();
+            LogDebug($"Execute: excelAction='{(string.IsNullOrEmpty(action) ? "(default:claim)" : action)}', user='{GetArgString("user")}'");
             switch (action)
             {
                 case "open_gui":
@@ -1023,6 +1040,7 @@ public class CPHInline
             }
 
             UpdateInventoryGlobals(inv);
+            LogDebug($"ClaimGiveawayKey: winner='{winnerLogin}', prize='{prize}', availableKeys={inv.AvailableCount}, mode='{NormalizeSelectionMode(settings.SelectionMode)}'");
 
             if (inv.AvailableCount <= 0)
             {
