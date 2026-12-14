@@ -3214,7 +3214,9 @@ public class CPHInline
                 if (htmlUrl == GitHubReleasesFallbackUrl)
                     htmlUrl = GitHubDevBranchUrl;
 
-                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant(); if (installedSha.Length > 7) installedSha = installedSha.Substring(0, 7).ToLowerInvariant();
+                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant();
+                if (installedSha.StartsWith("dev-", StringComparison.Ordinal)) installedSha = installedSha.Substring(4).Trim();
+                if (installedSha.Length > 7) installedSha = installedSha.Substring(0, 7);
                 bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool updateAvailable = !isCurrentlyDev ||
                                        string.IsNullOrEmpty(installedSha) ||
@@ -6730,6 +6732,8 @@ public class CPHInline
                                 string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
                                 txtUpdBannerVer.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
                                 txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                                if (!string.IsNullOrEmpty(_uLocShort) && _uLocShort != "unbekannt" && string.Equals(_uLocShort, _uRemSha, StringComparison.OrdinalIgnoreCase))
+                                    res.UpdateAvailable = false;
                             }
                             else
                             {
