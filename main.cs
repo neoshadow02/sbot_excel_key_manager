@@ -53,7 +53,7 @@ public class CPHInline
     // =========================================================================
     // 01 - CONSTANTS, GLOBAL KEYS & STATE LOCK
     // =========================================================================
-    private const string ScriptVersion = "1.0.0";
+    private const string ScriptVersion = "1.0.1";
     private const string DefaultUpdateChannel = "dev";
     private const string LogTag = "[Excel]";
     private const string GitHubRepoOwner = "neoshadow02";
