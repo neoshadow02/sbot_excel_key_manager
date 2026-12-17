@@ -384,6 +384,111 @@ public static class Program
             Assert((plugin.CPH.Args["giveawayPrize"] as string) == "Hollow Knight", "PrepareKeyForReraffle sets giveawayPrize to Hollow Knight");
             Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "F2", out errRead) == "", "Excel F2 cleared after re-raffle prep");
 
+            // 9. Security Fix 1: Execute() with empty or unknown excelAction MUST NOT issue a key
+            plugin.CPH.Args.Clear();
+            plugin.CPH.SentWhispers.Clear();
+            plugin.CPH.Args["user"] = "AccidentalViewer";
+            plugin.CPH.Args["userName"] = "accidentalviewer";
+            plugin.Execute();
+            Assert(plugin.CPH.SentWhispers.Count == 0, "Execute() with empty excelAction does NOT issue a key");
+            plugin.CPH.Args["excelAction"] = "typo_action";
+            plugin.Execute();
+            Assert(plugin.CPH.SentWhispers.Count == 0, "Execute() with unknown excelAction does NOT issue a key");
+
+            // 10. DefaultUpdateChannel is 'stable'
+            var defaultSettings = CPHInline.PluginSettings.CreateDefaults();
+            Assert(defaultSettings.UpdateChannel == "stable", "DefaultUpdateChannel is 'stable'");
+
+            // 11. Security: Empty user/userId no longer gets broadcaster/admin permission
+            plugin.CPH.Args.Clear();
+            plugin.CPH.SentMessages.Clear();
+            plugin.CheckUpdateManual();
+            Assert(plugin.CPH.SentMessages.Count == 1 && plugin.CPH.SentMessages[0].IndexOf("Broadcaster", StringComparison.OrdinalIgnoreCase) >= 0, "Empty user/userId trigger is denied broadcaster-only !excelUpdate");
+
+            // 12. Security: HandlePickCommand preserves pending pick state when Excel read fails (!inv.Success)
+            settings.SelectionMode = "winner_pick_number";
+            plugin.SaveSettingsForTest(settings);
+            plugin.CPH.Args.Clear();
+            plugin.CPH.SentMessages.Clear();
+            plugin.CPH.SentWhispers.Clear();
+            plugin.CPH.Args["giveawayWinner"] = "KeepPickUser";
+            plugin.CPH.Args["giveawayWinnerLogin"] = "keeppickuser";
+            plugin.CPH.Args["giveawayWinnerId"] = "uid-keep";
+            plugin.ClaimGiveawayKey();
+            Assert(plugin.CPH.GetGlobalVar<string>("sbot_excel_key_manager_pick_active", true) == "true", "Pick session started");
+
+            string savedPath = settings.ExcelFilePath;
+            settings.ExcelFilePath = Path.Combine(tmpRoot, "DoesNotExist.xlsx");
+            plugin.SaveSettingsForTest(settings);
+            plugin.CPH.Args.Clear();
+            plugin.CPH.Args["user"] = "KeepPickUser";
+            plugin.CPH.Args["userName"] = "keeppickuser";
+            plugin.CPH.Args["userId"] = "uid-keep";
+            plugin.CPH.Args["rawInput"] = "1";
+            plugin.HandlePickCommand();
+            Assert(plugin.CPH.GetGlobalVar<string>("sbot_excel_key_manager_pick_active", true) == "true", "HandlePickCommand preserves active pick state on Excel read failure");
+            settings.ExcelFilePath = savedPath;
+            plugin.SaveSettingsForTest(settings);
+
+            // 13. Excel integrity: SetFullCalcOnLoad inserts missing <calcPr> before <extLst> (after <sheets>)
+            string extXlsx = Path.Combine(tmpRoot, "ExtLstTest.xlsx");
+            using (var zip = ZipFile.Open(extXlsx, ZipArchiveMode.Create))
+            {
+                WriteZipEntry(zip, "[Content_Types].xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                    "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                    "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                    "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
+                    "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
+                    "</Types>");
+                WriteZipEntry(zip, "_rels/.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
+                    "</Relationships>");
+                WriteZipEntry(zip, "xl/workbook.xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+                    "<sheets><sheet name=\"Tabelle1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>" +
+                    "<extLst><ext uri=\"{00000000-0000-0000-0000-000000000000}\"/></extLst>" +
+                    "</workbook>");
+                WriteZipEntry(zip, "xl/_rels/workbook.xml.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
+                    "</Relationships>");
+                WriteZipEntry(zip, "xl/worksheets/sheet1.xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>" +
+                    "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Val</t></is></c></row>" +
+                    "</sheetData></worksheet>");
+            }
+            var extWrite = CPHInline.ExcelWorkbookEngine.ApplyCellUpdates(extXlsx, "Tabelle1", new List<CPHInline.ExcelCellUpdate> { new CPHInline.ExcelCellUpdate(2, "A", "Hello") }, null, 0, DateTime.UtcNow);
+            Assert(extWrite.Success, "ApplyCellUpdates succeeds with File.Replace on workbook with extLst");
+            using (var zip = ZipFile.OpenRead(extXlsx))
+            {
+                XNamespace m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                XDocument wbDoc = XDocument.Load(zip.GetEntry("xl/workbook.xml").Open());
+                var children = new List<XElement>(wbDoc.Root.Elements());
+                int idxSheets = children.FindIndex(e => e.Name == m + "sheets");
+                int idxCalcPr = children.FindIndex(e => e.Name == m + "calcPr");
+                int idxExtLst = children.FindIndex(e => e.Name == m + "extLst");
+                Assert(idxSheets >= 0 && idxCalcPr > idxSheets && idxCalcPr < idxExtLst, "SetFullCalcOnLoad inserts <calcPr> after <sheets> and before <extLst>");
+            }
+
+            // 14. Security Fix 3: Corrupt claimed_ledger.json aborts ClaimGiveawayKey before whispering
+            string ledgerPath = Path.Combine(tmpRoot, "plugins", "sbot_excel_key_manager", "data", "claimed_ledger.json");
+            File.WriteAllText(ledgerPath, "{ CORRUPT JSON !!!", new UTF8Encoding(false));
+            settings.SelectionMode = "auto_match_fifo";
+            plugin.SaveSettingsForTest(settings);
+            plugin.CPH.Args.Clear();
+            plugin.CPH.SentWhispers.Clear();
+            plugin.CPH.Args["giveawayWinner"] = "BlockedWinner";
+            plugin.CPH.Args["giveawayWinnerLogin"] = "blockedwinner";
+            plugin.ClaimGiveawayKey();
+            Assert(plugin.CPH.SentWhispers.Count == 0, "Corrupt claimed_ledger.json aborts key delivery before whispering");
+
             Console.WriteLine($"\n=== TEST SUMMARY: {_passed} passed, {_failed} failed ===");
             return _failed == 0 ? 0 : 1;
         }

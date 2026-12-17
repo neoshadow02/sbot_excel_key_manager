@@ -54,7 +54,7 @@ public class CPHInline
     // 01 - CONSTANTS, GLOBAL KEYS & STATE LOCK
     // =========================================================================
     private const string ScriptVersion = "1.0.1";
-    private const string DefaultUpdateChannel = "dev";
+    private const string DefaultUpdateChannel = "stable";
     private const string LogTag = "[Excel]";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_excel_key_manager";
@@ -134,6 +134,8 @@ public class CPHInline
     private static readonly object StateLock = new object();
     private static readonly object UiLock = new object();
     private static readonly Random Rng = new Random();
+    private static string _tableStamp;
+    private static ExcelTableReadResult _table;
     private static Window ActiveSettingsWindow;
     private static readonly Dictionary<string, List<ChangelogEntry>> ChangelogCache = new Dictionary<string, List<ChangelogEntry>>(StringComparer.OrdinalIgnoreCase);
 
@@ -568,7 +570,7 @@ public class CPHInline
                 {
                     try
                     {
-                        File.Copy(tempPath, xlsxPath, true);
+                        File.Replace(tempPath, xlsxPath, null);
                         lastIo = null;
                         break;
                     }
@@ -838,7 +840,17 @@ public class CPHInline
             if (calcPr == null)
             {
                 calcPr = new XElement(MainNs + "calcPr");
-                wbDoc.Root.Add(calcPr);
+                XElement anchor = wbDoc.Root.Element(MainNs + "definedNames") ?? wbDoc.Root.Element(MainNs + "sheets");
+                if (anchor != null)
+                {
+                    anchor.AddAfterSelf(calcPr);
+                }
+                else
+                {
+                    XElement extLst = wbDoc.Root.Element(MainNs + "extLst");
+                    if (extLst != null) extLst.AddBeforeSelf(calcPr);
+                    else wbDoc.Root.Add(calcPr);
+                }
             }
             calcPr.SetAttributeValue("fullCalcOnLoad", "1");
 
@@ -959,6 +971,22 @@ public class CPHInline
         try { CPH.LogInfo($"{LogTag} [DEBUG] {SanitizeLogText(message)}"); } catch { }
     }
 
+    private T Exclusive<T>(Func<T> work)
+    {
+        using (var mutex = new Mutex(false, @"Local\sbot_excel_key_manager"))
+        {
+            bool owned = false;
+            try
+            {
+                try { owned = mutex.WaitOne(15000); }
+                catch (AbandonedMutexException) { owned = true; }
+                if (!owned) throw new TimeoutException("Key-Ausgabe ist blockiert.");
+                return work();
+            }
+            finally { if (owned) mutex.ReleaseMutex(); }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // STREAMER.BOT ENTRY POINTS
     // -------------------------------------------------------------------------
@@ -967,7 +995,7 @@ public class CPHInline
         try
         {
             string action = GetArgString("excelAction").ToLowerInvariant();
-            LogDebug($"Execute: excelAction='{(string.IsNullOrEmpty(action) ? "(default:claim)" : action)}', user='{GetArgString("user")}'");
+            LogDebug($"Execute: excelAction='{(string.IsNullOrEmpty(action) ? "(empty)" : action)}', user='{GetArgString("user")}'");
             switch (action)
             {
                 case "open_gui":
@@ -995,7 +1023,8 @@ public class CPHInline
                 case "get_update":
                     return DownloadUpdate();
                 default:
-                    return ClaimGiveawayKey();
+                    CPH.LogWarn($"{LogTag} Unbekannte excelAction '{SanitizeLogText(action)}' - kein Key ausgegeben.");
+                    return true;
             }
         }
         catch (Exception ex)
@@ -1007,12 +1036,29 @@ public class CPHInline
 
     public bool ClaimGiveawayKey()
     {
+        bool result;
+        try
+        {
+            result = Exclusive(ClaimCore);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in ClaimGiveawayKey: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+
+        try { TryRunScheduledUpdateCheck(GetLanguage()); }
+        catch { }
+        return result;
+    }
+
+    private bool ClaimCore()
+    {
         try
         {
             EnsurePluginDirectoryAndReadmeLink();
             PluginSettings settings = LoadSettings();
             string lang = GetLanguage();
-            TryRunScheduledUpdateCheck(lang);
 
             string winnerDisplay = GetArgString("giveawayWinner");
             if (string.IsNullOrEmpty(winnerDisplay)) winnerDisplay = GetArgString("user");
@@ -1078,6 +1124,19 @@ public class CPHInline
     {
         try
         {
+            return Exclusive(HandlePickCore);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in HandlePickCommand: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+    }
+
+    private bool HandlePickCore()
+    {
+        try
+        {
             PluginSettings settings = LoadSettings();
             string lang = GetLanguage();
 
@@ -1107,7 +1166,12 @@ public class CPHInline
             }
 
             KeyInventorySnapshot inv = LoadKeyInventory(settings);
-            if (!inv.Success || inv.AvailableCount <= 0)
+            if (!inv.Success)
+            {
+                CPH.LogError($"{LogTag} HandlePickCommand: Failed to read Excel inventory (keeping active pick state): {SanitizeLogText(inv.ErrorMessage)}");
+                return true;
+            }
+            if (inv.AvailableCount <= 0)
             {
                 ClearPendingPickState();
                 SafeSendMessage(Msg("excelMsgNoKeysAvailable", lang));
@@ -1125,9 +1189,8 @@ public class CPHInline
 
             // Pick the k-th currently UNUSED key (1-indexed, matching J1!)
             KeyEntry chosen = inv.AvailableEntries[pickedNum - 1];
-            ClearPendingPickState();
-
             DeliverKeyToWinner(settings, inv, chosen, pick.WinnerDisplay, pick.WinnerLogin, pick.WinnerId, "winner_pick_number", pickedNum, lang);
+            ClearPendingPickState();
             return true;
         }
         catch (Exception ex)
@@ -1194,6 +1257,23 @@ public class CPHInline
     {
         try
         {
+            // Leerlauf: keine Pick-Runde und leere Queue ("[]") -> sofort fertig
+            var queue = new FileInfo(GetPendingWritesFilePath());
+            if (!File.Exists(GetPendingPickFilePath()) && (!queue.Exists || queue.Length <= 2))
+                return true;
+            return Exclusive(MaintenanceTickCore);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"{LogTag} MaintenanceTick error: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+    }
+
+    private bool MaintenanceTickCore()
+    {
+        try
+        {
             PluginSettings settings = LoadSettings();
             string lang = GetLanguage();
 
@@ -1203,11 +1283,15 @@ public class CPHInline
             {
                 if (TryParseIsoUtc(pick.DeadlineUtc, out DateTime deadlineUtc) && GetUtcNow() >= deadlineUtc)
                 {
-                    ClearPendingPickState();
                     if (settings.PickTimeoutAutoRandom)
                     {
                         KeyInventorySnapshot inv = LoadKeyInventory(settings);
-                        if (inv.Success && inv.AvailableCount > 0)
+                        if (!inv.Success)
+                        {
+                            // Runde behalten, naechster Tick versucht es erneut
+                            CPH.LogWarn($"{LogTag} Pick-Timeout: Excel nicht lesbar: {SanitizeLogText(inv.ErrorMessage)}");
+                        }
+                        else if (inv.AvailableCount > 0)
                         {
                             int idx;
                             lock (StateLock) { idx = Rng.Next(inv.AvailableEntries.Count); }
@@ -1215,10 +1299,16 @@ public class CPHInline
                             SafeSendMessage(Msg("excelMsgPickTimeoutRandom", lang)
                                 .Replace("%user%", SanitizeUserName(pick.WinnerDisplay)));
                             DeliverKeyToWinner(settings, inv, randomKey, pick.WinnerDisplay, pick.WinnerLogin, pick.WinnerId, "pick_timeout_random", randomKey.AvailableNumber, lang);
+                            ClearPendingPickState();
+                        }
+                        else
+                        {
+                            ClearPendingPickState();
                         }
                     }
                     else
                     {
+                        ClearPendingPickState();
                         SafeSendMessage(Msg("excelMsgPickTimeoutCancel", lang)
                             .Replace("%user%", SanitizeUserName(pick.WinnerDisplay)));
                     }
@@ -1242,6 +1332,19 @@ public class CPHInline
     }
 
     public bool FlushPendingWritesAction()
+    {
+        try
+        {
+            return Exclusive(FlushPendingWritesActionCore);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"{LogTag} Error in FlushPendingWritesAction: {SanitizeLogText(ex.Message)}");
+            return true;
+        }
+    }
+
+    private bool FlushPendingWritesActionCore()
     {
         try
         {
@@ -1307,8 +1410,8 @@ public class CPHInline
             }
 
             var updates = new List<ExcelCellUpdate> { new ExcelCellUpdate(rowIdx, col, val) };
-            ExcelWriteResult wr = ExcelWorkbookEngine.ApplyCellUpdates(
-                filePath, sheetName, updates, GetXlsxBackupsDirectory(), settings.MaxXlsxBackups, GetUtcNow());
+            ExcelWriteResult wr = Exclusive(() => ExcelWorkbookEngine.ApplyCellUpdates(
+                filePath, sheetName, updates, GetXlsxBackupsDirectory(), settings.MaxXlsxBackups, GetUtcNow()));
             CPH.SetArgument("excelWriteSuccess", wr.Success);
             CPH.SetArgument("excelFileLocked", wr.FileLocked);
             CPH.SetArgument("excelError", wr.ErrorMessage ?? "");
@@ -1346,6 +1449,22 @@ public class CPHInline
     // -------------------------------------------------------------------------
     // INTERNAL GIVEAWAY KEY LOGIC
     // -------------------------------------------------------------------------
+    private ExcelTableReadResult ReadCached(PluginSettings s)
+    {
+        var f = new FileInfo(s.ExcelFilePath);
+        string stamp = f.Exists
+            ? $"{f.FullName}|{f.Length}|{f.LastWriteTimeUtc.Ticks}|{s.SheetName}|{s.HeaderRow}"
+            : null;
+        lock (StateLock)
+        {
+            if (stamp != null && stamp == _tableStamp) return _table;
+            var t = ExcelWorkbookEngine.ReadSheetRows(s.ExcelFilePath, s.SheetName, s.HeaderRow);
+            _tableStamp = t.Success ? stamp : null;
+            _table = t;
+            return t;
+        }
+    }
+
     protected KeyInventorySnapshot LoadKeyInventory(PluginSettings settings)
     {
         var snap = new KeyInventorySnapshot();
@@ -1355,7 +1474,7 @@ public class CPHInline
             return snap;
         }
 
-        ExcelTableReadResult table = ExcelWorkbookEngine.ReadSheetRows(settings.ExcelFilePath, settings.SheetName, settings.HeaderRow);
+        ExcelTableReadResult table = ReadCached(settings);
         if (!table.Success)
         {
             snap.ErrorMessage = table.ErrorMessage;
@@ -1473,21 +1592,6 @@ public class CPHInline
                     string.Equals(available[i].Game.Trim(), cleanPrize, StringComparison.OrdinalIgnoreCase))
                 {
                     return available[i];
-                }
-            }
-
-            // 2. Partial match (Game contains prize or prize contains Game, minimum 4 chars)
-            if (cleanPrize.Length >= 4)
-            {
-                for (int i = 0; i < available.Count; i++)
-                {
-                    string g = (available[i].Game ?? "").Trim();
-                    if (g.Length >= 4 &&
-                        (g.IndexOf(cleanPrize, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         cleanPrize.IndexOf(g, StringComparison.OrdinalIgnoreCase) >= 0))
-                    {
-                        return available[i];
-                    }
                 }
             }
         }
@@ -1866,8 +1970,11 @@ public class CPHInline
             }
         }
 
-        SavePendingWrites(remaining);
-        SetVar(VarPendingWritesCount, remaining.Count.ToString(CultureInfo.InvariantCulture));
+        if (flushedCount > 0)
+        {
+            SavePendingWrites(remaining);
+            SetVar(VarPendingWritesCount, remaining.Count.ToString(CultureInfo.InvariantCulture));
+        }
 
         if (syncedHistoryIds.Count > 0)
             MarkClaimHistorySynced(syncedHistoryIds);
@@ -1895,36 +2002,35 @@ public class CPHInline
         string tmp = path + ".tmp";
         File.WriteAllText(tmp, json, new UTF8Encoding(false));
         if (File.Exists(path))
-        {
-            File.Copy(tmp, path, true);
-            File.Delete(tmp);
-        }
+            File.Replace(tmp, path, null);
         else
-        {
             File.Move(tmp, path);
-        }
+    }
+
+    private void QuarantineCorruptFile(string path, Exception cause)
+    {
+        // Kopie sichern, bevor der naechste Schreibvorgang die defekte Datei ersetzt.
+        // Schlaegt die Kopie fehl, bricht der Aufrufer ab (kein stiller Datenverlust).
+        string copy = path + ".corrupt_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+        File.Copy(path, copy, false);
+        CPH.LogError($"{LogTag} Datei nicht lesbar, gesichert als '{Path.GetFileName(copy)}': {SanitizeLogText(cause.Message)}");
     }
 
     private ClaimedLedgerData LoadClaimedLedger()
     {
         lock (StateLock)
         {
-            try
-            {
-                string path = GetClaimedLedgerFilePath();
-                if (File.Exists(path))
-                {
-                    var data = JsonConvert.DeserializeObject<ClaimedLedgerData>(File.ReadAllText(path, Encoding.UTF8));
-                    if (data != null)
-                    {
-                        if (data.ClaimedKeys == null) data.ClaimedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        if (data.ClaimedRows == null) data.ClaimedRows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        return data;
-                    }
-                }
-            }
-            catch { }
-            return new ClaimedLedgerData();
+            string path = GetClaimedLedgerFilePath();
+            if (!File.Exists(path))
+                return new ClaimedLedgerData();
+
+            var data = JsonConvert.DeserializeObject<ClaimedLedgerData>(File.ReadAllText(path, Encoding.UTF8));
+            if (data == null)
+                throw new InvalidDataException("Claimed ledger JSON is empty or invalid.");
+
+            if (data.ClaimedKeys == null) data.ClaimedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (data.ClaimedRows == null) data.ClaimedRows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            return data;
         }
     }
 
@@ -1932,20 +2038,13 @@ public class CPHInline
     {
         lock (StateLock)
         {
-            try
-            {
-                ClaimedLedgerData ledger = LoadClaimedLedger();
-                string prefix = NormalizeLedgerFileKey(xlsxPath, sheetName);
-                string rowId = prefix + "#" + rowIndex.ToString(CultureInfo.InvariantCulture);
-                ledger.ClaimedRows[rowId] = winnerDisplay ?? "";
-                if (!string.IsNullOrWhiteSpace(key))
-                    ledger.ClaimedKeys[ComputeShortHash(key)] = winnerDisplay ?? "";
-                WriteJsonAtomic(GetClaimedLedgerFilePath(), ledger);
-            }
-            catch (Exception ex)
-            {
-                CPH.LogWarn($"{LogTag} Failed to update claimed ledger: {SanitizeLogText(ex.Message)}");
-            }
+            ClaimedLedgerData ledger = LoadClaimedLedger();
+            string prefix = NormalizeLedgerFileKey(xlsxPath, sheetName);
+            string rowId = prefix + "#" + rowIndex.ToString(CultureInfo.InvariantCulture);
+            ledger.ClaimedRows[rowId] = winnerDisplay ?? "";
+            if (!string.IsNullOrWhiteSpace(key))
+                ledger.ClaimedKeys[ComputeShortHash(key)] = winnerDisplay ?? "";
+            WriteJsonAtomic(GetClaimedLedgerFilePath(), ledger);
         }
     }
 
@@ -1987,7 +2086,7 @@ public class CPHInline
                     if (list != null) return list;
                 }
             }
-            catch { }
+            catch (Exception ex) { QuarantineCorruptFile(GetPendingWritesFilePath(), ex); }
             return new List<PendingExcelWrite>();
         }
     }
@@ -2048,12 +2147,64 @@ public class CPHInline
                 if (File.Exists(path))
                 {
                     var list = JsonConvert.DeserializeObject<List<ClaimHistoryEntry>>(File.ReadAllText(path, Encoding.UTF8));
-                    if (list != null) return list;
+                    if (list != null)
+                    {
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            if (list[i] != null && !string.IsNullOrEmpty(list[i].Key) &&
+                                list[i].Key.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal) &&
+                                TryUnprotectSecretDpapi(list[i].Key, out string plainKey))
+                            {
+                                list[i].Key = plainKey;
+                            }
+                        }
+                        return list;
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex) { QuarantineCorruptFile(GetClaimHistoryFilePath(), ex); }
             return new List<ClaimHistoryEntry>();
         }
+    }
+
+    private void SaveClaimHistoryProtected(List<ClaimHistoryEntry> list)
+    {
+        var toSave = new List<ClaimHistoryEntry>(list != null ? list.Count : 0);
+        if (list != null)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                ClaimHistoryEntry src = list[i];
+                if (src == null) continue;
+                string storedKey = src.Key ?? "";
+                if (!string.IsNullOrEmpty(storedKey) &&
+                    !storedKey.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal) &&
+                    TryProtectSecretDpapi(storedKey, out string encKey) &&
+                    !string.IsNullOrEmpty(encKey))
+                {
+                    storedKey = encKey;
+                }
+                toSave.Add(new ClaimHistoryEntry
+                {
+                    Id = src.Id,
+                    TimestampUtc = src.TimestampUtc,
+                    WinnerDisplay = src.WinnerDisplay,
+                    WinnerLogin = src.WinnerLogin,
+                    WinnerId = src.WinnerId,
+                    Game = src.Game,
+                    Platform = src.Platform,
+                    Key = storedKey,
+                    RowIndex = src.RowIndex,
+                    SelectionMode = src.SelectionMode,
+                    PickedNumber = src.PickedNumber,
+                    WhisperSent = src.WhisperSent,
+                    WhisperAccount = src.WhisperAccount,
+                    ExcelSynced = src.ExcelSynced,
+                    ExcelNote = src.ExcelNote
+                });
+            }
+        }
+        WriteJsonAtomic(GetClaimHistoryFilePath(), toSave);
     }
 
     private void AppendClaimHistory(ClaimHistoryEntry entry)
@@ -2066,7 +2217,7 @@ public class CPHInline
                 list.Insert(0, entry);
                 if (list.Count > MaxClaimHistoryEntries)
                     list.RemoveRange(MaxClaimHistoryEntries, list.Count - MaxClaimHistoryEntries);
-                WriteJsonAtomic(GetClaimHistoryFilePath(), list);
+                SaveClaimHistoryProtected(list);
             }
             catch (Exception ex)
             {
@@ -2092,7 +2243,7 @@ public class CPHInline
                         changed = true;
                     }
                 }
-                if (changed) WriteJsonAtomic(GetClaimHistoryFilePath(), list);
+                if (changed) SaveClaimHistoryProtected(list);
             }
             catch { }
         }
@@ -2117,7 +2268,7 @@ public class CPHInline
                         changed = true;
                     }
                 }
-                if (changed) WriteJsonAtomic(GetClaimHistoryFilePath(), list);
+                if (changed) SaveClaimHistoryProtected(list);
             }
             catch { }
         }
@@ -2609,8 +2760,7 @@ public class CPHInline
             File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
             if (File.Exists(settingsPath))
             {
-                File.Copy(tmpPath, settingsPath, true);
-                File.Delete(tmpPath);
+                File.Replace(tmpPath, settingsPath, null);
             }
             else
             {
@@ -3033,22 +3183,18 @@ public class CPHInline
 
     private bool HasBroadcasterPermission(out string userName)
     {
-        string userId = GetArgString("userId");
         userName = GetArgString("user");
         if (string.IsNullOrEmpty(userName))
             userName = GetArgString("userName");
-        bool isDirectEditorTest = string.IsNullOrEmpty(userId) && string.IsNullOrEmpty(userName);
-        return IsCurrentUserBroadcaster() || isDirectEditorTest;
+        return IsCurrentUserBroadcaster();
     }
 
     private bool HasAdminPermission(out string userName)
     {
-        string userId = GetArgString("userId");
         userName = GetArgString("user");
         if (string.IsNullOrEmpty(userName))
             userName = GetArgString("userName");
-        bool isDirectEditorTest = string.IsNullOrEmpty(userId) && string.IsNullOrEmpty(userName);
-        return IsCurrentUserBroadcaster() || IsCurrentUserMod() || isDirectEditorTest;
+        return IsCurrentUserBroadcaster() || IsCurrentUserMod();
     }
 
     public bool CheckForUpdate()
@@ -3226,7 +3372,7 @@ public class CPHInline
                 res.UpdateAvailable = updateAvailable;
                 res.LatestVersion = "dev-" + shortSha;
                 res.DisplayVersion = ScriptVersion + " (" + shortSha + ")";
-                res.RefForRaw = "dev";
+                res.RefForRaw = fullSha; // Skript und SHA256SUMS aus demselben Commit
                 res.FolderName = "dev-" + shortSha;
                 res.ShortSha = shortSha;
                 res.ReleaseUrl = htmlUrl;
@@ -4109,7 +4255,14 @@ public class CPHInline
 
     private void SetVar(string key, string value)
     {
-        try { CPH.SetGlobalVar(key, value ?? "", true); }
+        try
+        {
+            string next = value ?? "";
+            object current = CPH.GetGlobalVar<object>(key, true);
+            if (current != null && string.Equals(current.ToString(), next, StringComparison.Ordinal))
+                return;
+            CPH.SetGlobalVar(key, next, true);
+        }
         catch { }
     }
 
@@ -5482,7 +5635,7 @@ public class CPHInline
           <DockPanel LastChildFill=""False"">
             <StackPanel DockPanel.Dock=""Top"">
               <DockPanel Margin=""0,0,0,8"">
-                <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (1s AUTO-REFRESH)"" Foreground=""#D7C2FF"" FontWeight=""Bold"" FontSize=""12.5"" VerticalAlignment=""Center""/>
+                <TextBlock Text=""📡 LIVE-STATUS &amp; WARTUNG (3s AUTO-REFRESH)"" Foreground=""#D7C2FF"" FontWeight=""Bold"" FontSize=""12.5"" VerticalAlignment=""Center""/>
                 <StackPanel DockPanel.Dock=""Right"" Orientation=""Horizontal"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"">
                   <Ellipse x:Name=""EllLiveDot"" Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,6,0""/>
                   <TextBlock x:Name=""TxtLiveBadge"" Text=""BEREIT"" Foreground=""#4ADE80"" FontSize=""11.5"" FontWeight=""Bold""/>
@@ -6103,10 +6256,18 @@ public class CPHInline
 
         btnFlushPending.Click += delegate
         {
-            PluginSettings draft = captureDraftSettings();
-            int flushed = FlushPendingWrites(draft, out string summary);
-            reloadKeyInventoryUi();
-            setStatus("💾 " + summary, flushed > 0 ? brush(34, 197, 94) : brush(245, 158, 11));
+            try
+            {
+                PluginSettings draft = captureDraftSettings();
+                string summary = "";
+                int flushed = Exclusive(() => FlushPendingWrites(draft, out summary));
+                reloadKeyInventoryUi();
+                setStatus("💾 " + summary, flushed > 0 ? brush(34, 197, 94) : brush(245, 158, 11));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(win, "Flush fehlgeschlagen: " + ex.Message, "Pending-Queue", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         };
 
         listKeysView.SelectionChanged += delegate
@@ -6138,30 +6299,51 @@ public class CPHInline
                 return;
             }
             PluginSettings draft = captureDraftSettings();
-            KeyInventorySnapshot inv = LoadKeyInventory(draft);
-            if (!inv.Success || inv.AvailableCount <= 0)
+            int selectedRowIndex = -1;
+            if (cmbKeyViewFilter.SelectedIndex == 0 && listKeysView.SelectedIndex >= 0 && listKeysView.SelectedIndex < displayedKeys.Count)
+                selectedRowIndex = displayedKeys[listKeysView.SelectedIndex].RowIndex;
+
+            ClaimHistoryEntry delivered = null;
+            string errorMsg = null;
+            try
             {
-                MessageBox.Show(win, "Keine freien Keys verfügbar (" + (inv.ErrorMessage ?? "0 frei") + ").", "Manuelle Ausgabe", MessageBoxButton.OK, MessageBoxImage.Warning);
+                delivered = Exclusive(() =>
+                {
+                    KeyInventorySnapshot inv = LoadKeyInventory(draft);
+                    if (!inv.Success || inv.AvailableCount <= 0)
+                    {
+                        errorMsg = "Keine freien Keys verfügbar (" + (inv.ErrorMessage ?? "0 frei") + ").";
+                        return null;
+                    }
+
+                    KeyEntry chosen = null;
+                    if (selectedRowIndex > 0)
+                    {
+                        for (int i = 0; i < inv.AvailableEntries.Count; i++)
+                        {
+                            if (inv.AvailableEntries[i].RowIndex == selectedRowIndex)
+                            {
+                                chosen = inv.AvailableEntries[i];
+                                break;
+                            }
+                        }
+                    }
+                    if (chosen == null)
+                        chosen = SelectAutoKey(inv.AvailableEntries, "", "auto_match_random");
+
+                    return DeliverKeyToWinner(draft, inv, chosen, targetUser, targetUser.ToLowerInvariant(), "", "manual_gui", chosen.AvailableNumber, draft.Language);
+                });
+            }
+            catch (Exception ex)
+            {
+                errorMsg = "Ausgabe fehlgeschlagen: " + ex.Message;
+            }
+
+            if (delivered == null)
+            {
+                MessageBox.Show(win, errorMsg ?? "Keine freien Keys verfügbar.", "Manuelle Ausgabe", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-
-            KeyEntry chosen = null;
-            if (cmbKeyViewFilter.SelectedIndex == 0 && listKeysView.SelectedIndex >= 0 && listKeysView.SelectedIndex < displayedKeys.Count)
-            {
-                KeyEntry uiEntry = displayedKeys[listKeysView.SelectedIndex];
-                for (int i = 0; i < inv.AvailableEntries.Count; i++)
-                {
-                    if (inv.AvailableEntries[i].RowIndex == uiEntry.RowIndex)
-                    {
-                        chosen = inv.AvailableEntries[i];
-                        break;
-                    }
-                }
-            }
-            if (chosen == null)
-                chosen = SelectAutoKey(inv.AvailableEntries, "", "auto_match_random");
-
-            ClaimHistoryEntry delivered = DeliverKeyToWinner(draft, inv, chosen, targetUser, targetUser.ToLowerInvariant(), "", "manual_gui", chosen.AvailableNumber, draft.Language);
             reloadKeyInventoryUi();
             setStatus($"🎁 Key für '{delivered.Game}' an {delivered.WinnerDisplay} ausgegeben (Whisper={(delivered.WhisperSent ? "OK" : "FAIL")}).", delivered.WhisperSent ? brush(34, 197, 94) : brush(245, 158, 11));
         };
@@ -6236,14 +6418,32 @@ public class CPHInline
             if (confirm != MessageBoxResult.Yes) return;
 
             PluginSettings draft = captureDraftSettings();
-            KeyInventorySnapshot inv = LoadKeyInventory(draft);
-            if (!inv.Success)
+            KeyReleaseResult rel = null;
+            string releaseErr = null;
+            try
             {
-                MessageBox.Show(win, "Excel konnte nicht geladen werden: " + inv.ErrorMessage, "Key wieder freigeben", MessageBoxButton.OK, MessageBoxImage.Warning);
+                rel = Exclusive(() =>
+                {
+                    KeyInventorySnapshot inv = LoadKeyInventory(draft);
+                    if (!inv.Success)
+                    {
+                        releaseErr = "Excel konnte nicht geladen werden: " + inv.ErrorMessage;
+                        return null;
+                    }
+                    return ReleaseClaimedKey(draft, inv, rowIndex, keyVal, gameVal, prevUser);
+                });
+            }
+            catch (Exception ex)
+            {
+                releaseErr = "Freigabe fehlgeschlagen: " + ex.Message;
+            }
+
+            if (rel == null)
+            {
+                MessageBox.Show(win, releaseErr ?? "Freigabe fehlgeschlagen.", "Key wieder freigeben", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            KeyReleaseResult rel = ReleaseClaimedKey(draft, inv, rowIndex, keyVal, gameVal, prevUser);
             reloadKeyInventoryUi();
             setStatus((rel.ExcelSynced ? "🔓 " : "⏳ ") + rel.Message, rel.ExcelSynced ? brush(34, 197, 94) : brush(245, 158, 11));
         };
@@ -6288,13 +6488,6 @@ public class CPHInline
             }
 
             PluginSettings draft = captureDraftSettings();
-            KeyInventorySnapshot inv = LoadKeyInventory(draft);
-            if (!inv.Success)
-            {
-                MessageBox.Show(win, "Excel konnte nicht geladen werden: " + inv.ErrorMessage, "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             string targetUser = (txtManualUser.Text ?? "").Trim();
             bool directDeliver = false;
             if (!string.IsNullOrEmpty(targetUser))
@@ -6322,39 +6515,76 @@ public class CPHInline
                 if (confirm != MessageBoxResult.Yes) return;
             }
 
-            KeyReleaseResult prep = PrepareKeyForReraffle(draft, inv, rowIndex, keyVal, gameVal, prevUser, currentlyUsed);
-            if (!prep.Success)
+            KeyReleaseResult prep = null;
+            ClaimHistoryEntry delivered = null;
+            string reraffleErr = null;
+            bool reloadAfterReleaseFailed = false;
+            try
             {
-                MessageBox.Show(win, prep.Message, "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Exclusive(() =>
+                {
+                    KeyInventorySnapshot inv = LoadKeyInventory(draft);
+                    if (!inv.Success)
+                    {
+                        reraffleErr = "Excel konnte nicht geladen werden: " + inv.ErrorMessage;
+                        return false;
+                    }
+
+                    prep = PrepareKeyForReraffle(draft, inv, rowIndex, keyVal, gameVal, prevUser, currentlyUsed);
+                    if (!prep.Success)
+                    {
+                        reraffleErr = prep.Message;
+                        return false;
+                    }
+
+                    if (directDeliver)
+                    {
+                        KeyInventorySnapshot invAfter = LoadKeyInventory(draft);
+                        KeyEntry chosen = null;
+                        if (invAfter.Success)
+                        {
+                            for (int i = 0; i < invAfter.AvailableEntries.Count; i++)
+                            {
+                                if (invAfter.AvailableEntries[i].RowIndex == rowIndex)
+                                {
+                                    chosen = invAfter.AvailableEntries[i];
+                                    break;
+                                }
+                            }
+                        }
+                        if (chosen == null)
+                        {
+                            reloadAfterReleaseFailed = true;
+                            return false;
+                        }
+                        delivered = DeliverKeyToWinner(draft, invAfter, chosen, targetUser, targetUser.ToLowerInvariant(), "", "reraffle_gui", chosen.AvailableNumber, draft.Language);
+                    }
+                    return true;
+                });
+            }
+            catch (Exception ex)
+            {
+                reraffleErr = "Erneute Verlosung fehlgeschlagen: " + ex.Message;
+            }
+
+            if (!string.IsNullOrEmpty(reraffleErr))
+            {
+                MessageBox.Show(win, reraffleErr, "Key erneut verlosen", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (directDeliver)
             {
-                KeyInventorySnapshot invAfter = LoadKeyInventory(draft);
-                KeyEntry chosen = null;
-                if (invAfter.Success)
-                {
-                    for (int i = 0; i < invAfter.AvailableEntries.Count; i++)
-                    {
-                        if (invAfter.AvailableEntries[i].RowIndex == rowIndex)
-                        {
-                            chosen = invAfter.AvailableEntries[i];
-                            break;
-                        }
-                    }
-                }
-                if (chosen == null)
+                if (reloadAfterReleaseFailed || delivered == null)
                 {
                     reloadKeyInventoryUi();
                     setStatus("⚠️ Key konnte nach Freigabe nicht erneut geladen werden (evtl. Excel gesperrt).", brush(245, 158, 11));
                     return;
                 }
-                ClaimHistoryEntry delivered = DeliverKeyToWinner(draft, invAfter, chosen, targetUser, targetUser.ToLowerInvariant(), "", "reraffle_gui", chosen.AvailableNumber, draft.Language);
                 reloadKeyInventoryUi();
                 setStatus($"🎲 Key '{delivered.Game}' erneut verlost an {delivered.WinnerDisplay} (Whisper={(delivered.WhisperSent ? "OK" : "FAIL")}).", delivered.WhisperSent ? brush(34, 197, 94) : brush(245, 158, 11));
             }
-            else
+            else if (prep != null)
             {
                 reloadKeyInventoryUi();
                 setStatus("🎲 " + prep.Message, prep.ExcelSynced ? brush(34, 197, 94) : brush(245, 158, 11));
@@ -6970,8 +7200,8 @@ public class CPHInline
             setStatus("settings.json von Disk neu geladen.", brush(34, 197, 94));
         };
 
-        // 1s Live Timer: Live-Status, Companion Auto-Detect & Bidirectional settings.json Sync
-        var liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        // 3s Live Timer: Live-Status, Companion Auto-Detect & Bidirectional settings.json Sync
+        var liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         liveTimer.Tick += delegate
         {
             try
