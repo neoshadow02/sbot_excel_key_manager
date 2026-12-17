@@ -233,6 +233,7 @@ public static class Program
             settings.ExcelFilePath = xlsxPath;
             settings.SheetName = "Tabelle1";
             settings.SelectionMode = "auto_match_random";
+            settings.CheckForUpdates = false;
             Assert(!settings.WhisperUseBotAccount, "Default whisper account is Broadcaster (bot=false)");
             Assert(plugin.SaveSettingsForTest(settings), "SaveSettings writes settings.json atomically");
 
