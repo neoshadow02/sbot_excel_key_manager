@@ -6,6 +6,7 @@ and syncs the inline import block in README.md.
 
 import base64
 import gzip
+import hashlib
 import json
 import pathlib
 import re
@@ -14,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN_CS = ROOT / "main.cs"
 IMPORT_SB = ROOT / "import.sb"
 UPDATE_SB = ROOT / "update.sb"
+SHA256SUMS = ROOT / "SHA256SUMS"
 README_MD = ROOT / "README.md"
 
 DEFAULT_QUEUE_ID = "00000000-0000-0000-0000-000000000000"
@@ -318,9 +320,12 @@ def main():
     import_str = encode_sb(import_pkg)
     update_str = encode_sb(update_pkg)
 
-    IMPORT_SB.write_text(import_str + "\n", encoding="ascii")
-    UPDATE_SB.write_text(update_str + "\n", encoding="ascii")
-    print(f"[OK] Built import.sb ({len(import_str)} chars) and update.sb ({len(update_str)} chars) for v{version}")
+    IMPORT_SB.write_text(import_str + "\n", encoding="ascii", newline="\n")
+    UPDATE_SB.write_text(update_str + "\n", encoding="ascii", newline="\n")
+    import_sha = hashlib.sha256(IMPORT_SB.read_bytes()).hexdigest()
+    update_sha = hashlib.sha256(UPDATE_SB.read_bytes()).hexdigest()
+    SHA256SUMS.write_text(f"{import_sha}  import.sb\n{update_sha}  update.sb\n", encoding="ascii", newline="\n")
+    print(f"[OK] Built import.sb ({len(import_str)} chars), update.sb ({len(update_str)} chars), and SHA256SUMS for v{version}")
 
     if README_MD.exists():
         readme_text = README_MD.read_text(encoding="utf-8")
