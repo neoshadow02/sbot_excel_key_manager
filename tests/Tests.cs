@@ -80,10 +80,16 @@ public class TestablePlugin : CPHInline
 {
     public string FakeBaseDir { get; set; }
     public DateTime FakeUtcNow { get; set; } = new DateTime(2026, 12, 8, 16, 0, 0, DateTimeKind.Utc);
+    public string MockOsCulture { get; set; } = "de-DE";
 
+    protected override string GetOsCultureName() { return MockOsCulture; }
     protected override string GetBaseDirectory() { return FakeBaseDir; }
     protected override DateTime GetUtcNow() { return FakeUtcNow; }
     protected override bool TryCreatePluginReadmeShortcut(string pluginRoot, string repoUrl) { return false; }
+
+    public string CallDetectSystemLanguage() { return DetectSystemLanguage(); }
+    public string CallResolveGuiLanguage(string lang) { return ResolveGuiLanguage(lang); }
+    public string CallUiText(string key, string lang) { return UiText(key, lang); }
 
     public bool SaveSettingsForTest(PluginSettings s) { return SaveSettings(s); }
     public PluginSettings LoadSettingsForTest(bool force = false) { return LoadSettings(force); }
@@ -488,6 +494,22 @@ public static class Program
             plugin.CPH.Args["giveawayWinnerLogin"] = "blockedwinner";
             plugin.ClaimGiveawayKey();
             Assert(plugin.CPH.SentWhispers.Count == 0, "Corrupt claimed_ledger.json aborts key delivery before whispering");
+
+            // 15. Multilingual GUI & OS auto-detection (8 languages + unknown->en + custom->en)
+            var langCases = new[]
+            {
+                new[] { "de-DE", "de" }, new[] { "en-US", "en" }, new[] { "es-ES", "es" },
+                new[] { "fr-FR", "fr" }, new[] { "pt-BR", "pt-br" }, new[] { "tr-TR", "tr" },
+                new[] { "nl-NL", "nl" }, new[] { "pl-PL", "pl" }, new[] { "ja-JP", "en" }, new[] { "", "en" }
+            };
+            foreach (var lc in langCases)
+            {
+                plugin.MockOsCulture = lc[0];
+                Assert(plugin.CallDetectSystemLanguage() == lc[1], $"OS culture '{lc[0]}' -> '{lc[1]}'");
+            }
+            Assert(plugin.CallResolveGuiLanguage("custom") == "en", "ResolveGuiLanguage('custom') == 'en'");
+            Assert(plugin.CallResolveGuiLanguage("unknown_lang") == "en", "ResolveGuiLanguage(unknown) == 'en'");
+            Assert(plugin.CallUiText("btn_save", "en") == "💾 Save", "UiText('btn_save', 'en')");
 
             Console.WriteLine($"\n=== TEST SUMMARY: {_passed} passed, {_failed} failed ===");
             return _failed == 0 ? 0 : 1;

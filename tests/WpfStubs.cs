@@ -65,7 +65,9 @@ namespace System.Windows
         public static readonly FontWeight Bold = new FontWeight();
     }
 
-    public class UIElement
+    public class DependencyObject { }
+
+    public class UIElement : DependencyObject
     {
         public Visibility Visibility { get; set; }
         public bool IsEnabled { get; set; } = true;
@@ -83,10 +85,16 @@ namespace System.Windows
 
     public class FrameworkElement : UIElement
     {
+        public object Tag { get; set; }
         public event EventHandler SizeChanged;
         public event EventHandler Loaded;
         public void RaiseSizeChanged() { SizeChanged?.Invoke(this, EventArgs.Empty); }
         public void RaiseLoaded() { Loaded?.Invoke(this, EventArgs.Empty); }
+    }
+
+    public static class LogicalTreeHelper
+    {
+        public static System.Collections.IEnumerable GetChildren(DependencyObject current) { return new object[0]; }
     }
 
     public class Window : FrameworkElement
@@ -136,9 +144,13 @@ namespace System.Windows.Controls
         public void RaiseScrollChanged(double vpChange) { ScrollChanged?.Invoke(this, new ScrollChangedEventArgs { ViewportWidthChange = vpChange }); }
     }
 
-    public class Button : FrameworkElement
+    public class ContentControl : FrameworkElement
     {
         public object Content { get; set; }
+    }
+
+    public class Button : ContentControl
+    {
         public Brush Background { get; set; }
         public Brush Foreground { get; set; }
         public Brush BorderBrush { get; set; }
@@ -177,9 +189,8 @@ namespace System.Windows.Controls
         public void RaisePasswordChanged() { PasswordChanged?.Invoke(this, EventArgs.Empty); }
     }
 
-    public class CheckBox : FrameworkElement
+    public class CheckBox : ContentControl
     {
-        public object Content { get; set; }
         public bool? IsChecked { get; set; }
         public event EventHandler Checked;
         public event EventHandler Unchecked;
@@ -203,10 +214,8 @@ namespace System.Windows.Controls
         public void RaiseSelectionChanged() { SelectionChanged?.Invoke(this, EventArgs.Empty); }
     }
 
-    public class ComboBoxItem : FrameworkElement
+    public class ComboBoxItem : ContentControl
     {
-        public object Content { get; set; }
-        public object Tag { get; set; }
     }
 
     public class ListBox : FrameworkElement
