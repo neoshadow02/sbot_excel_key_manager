@@ -129,6 +129,7 @@ public class CPHInline
     private const string VarPickMax = GlobalPrefix + "pick_max";
 
     private const string DefaultClaimHookActionName = "[Excel Key Manager] - Giveaway - Claim & Whisper Key";
+    private const string DefaultGiveawayStartActionName = "[Giveaway] - Start Template (Stream Deck / Online Deck)";
     private const string DefaultMaintenanceTimerName = "[Excel Key Manager] - Timer - Maintenance";
 
     private static readonly object StateLock = new object();
@@ -1096,6 +1097,33 @@ public class CPHInline
                 return true;
             }
 
+            // Priority 1: Check for an explicitly pinned re-raffle key (overrides SelectionMode including winner_pick_number)
+            PinnedReraffleState pinned = LoadPinnedReraffleState();
+            if (pinned != null && pinned.Active)
+            {
+                bool prizeMatches = string.IsNullOrWhiteSpace(prize) ||
+                    string.IsNullOrWhiteSpace(pinned.Game) ||
+                    string.Equals(prize.Trim(), pinned.Game.Trim(), StringComparison.OrdinalIgnoreCase);
+
+                if (!prizeMatches)
+                {
+                    CPH.LogWarn($"{LogTag} Pinned re-raffle key '{SanitizeLogText(pinned.Game)}' (Row={pinned.RowIndex}) discarded because giveawayPrize='{SanitizeLogText(prize)}' does not match.");
+                    ClearPinnedReraffleState();
+                }
+                else
+                {
+                    KeyEntry pinnedEntry = FindPinnedReraffleEntry(inv.AvailableEntries, pinned);
+                    ClearPinnedReraffleState();
+                    if (pinnedEntry != null)
+                    {
+                        CPH.LogInfo($"{LogTag} Delivering pinned re-raffle key '{SanitizeLogText(pinnedEntry.Game)}' (Row={pinnedEntry.RowIndex}) to '{SanitizeLogText(winnerDisplay)}'.");
+                        DeliverKeyToWinner(settings, inv, pinnedEntry, winnerDisplay, winnerLogin, winnerId, "reraffle_pinned", pinnedEntry.AvailableNumber, lang);
+                        return true;
+                    }
+                    CPH.LogWarn($"{LogTag} Pinned re-raffle key '{SanitizeLogText(pinned.Game)}' (Row={pinned.RowIndex}) is no longer available; falling back to normal selection.");
+                }
+            }
+
             string mode = NormalizeSelectionMode(settings.SelectionMode);
             if (mode == "winner_pick_number")
             {
@@ -1860,7 +1888,8 @@ public class CPHInline
         string key,
         string game,
         string previousWinner,
-        bool currentlyUsed)
+        bool currentlyUsed,
+        bool startGiveaway = true)
     {
         KeyReleaseResult res = new KeyReleaseResult { Success = true, ExcelSynced = true };
         if (currentlyUsed)
@@ -1875,13 +1904,58 @@ public class CPHInline
         CPH.SetArgument("giveawayPrize", prizeName);
         CPH.SetArgument("excelReraffleRow", rowIndex);
 
-        CPH.LogInfo($"{LogTag} Key prepared for re-raffle (Row={rowIndex}, Prize='{SanitizeLogText(prizeName)}', Released={currentlyUsed}).");
+        if (startGiveaway)
+        {
+            SavePinnedReraffleState(new PinnedReraffleState
+            {
+                Active = true,
+                RowIndex = rowIndex,
+                Key = key ?? "",
+                Game = prizeName,
+                PinnedUtc = GetUtcNow().ToString("o", CultureInfo.InvariantCulture)
+            });
+        }
+        else
+        {
+            ClearPinnedReraffleState();
+        }
 
-        res.Message = currentlyUsed
+        bool giveawayStarted = false;
+        string giveawayStartErr = null;
+        if (startGiveaway && settings != null && settings.SbotGiveawayIntegration)
+        {
+            string startAction = !string.IsNullOrWhiteSpace(settings.GiveawayStartActionName)
+                ? settings.GiveawayStartActionName.Trim()
+                : DefaultGiveawayStartActionName;
+            string tplKey = (settings.GiveawayReraffleTemplate ?? "").Trim();
+            try
+            {
+                CPH.SetArgument("giveawayPrize", prizeName);
+                CPH.SetArgument("giveawayTemplate", tplKey);
+                CPH.RunAction(startAction, false);
+                giveawayStarted = true;
+            }
+            catch (Exception ex)
+            {
+                giveawayStartErr = ex.Message;
+                CPH.LogWarn($"{LogTag} Could not auto-start giveaway action '{SanitizeLogText(startAction)}': {SanitizeLogText(ex.Message)}");
+            }
+        }
+
+        CPH.LogInfo($"{LogTag} Key prepared for re-raffle (Row={rowIndex}, Prize='{SanitizeLogText(prizeName)}', Released={currentlyUsed}, GiveawayStarted={giveawayStarted}).");
+
+        string prefix = currentlyUsed
             ? (res.ExcelSynced
-                ? $"Key '{prizeName}' (Zeile {rowIndex}) wurde freigegeben und als nächster Giveaway-Preis gesetzt."
-                : $"Key '{prizeName}' (Zeile {rowIndex}) freigegeben (Excel in Warteschlange) und als nächster Giveaway-Preis gesetzt.")
-            : $"Key '{prizeName}' (Zeile {rowIndex}) wurde als nächster Giveaway-Preis gesetzt.";
+                ? $"Key '{prizeName}' (Zeile {rowIndex}) wurde freigegeben"
+                : $"Key '{prizeName}' (Zeile {rowIndex}) freigegeben (Excel in Warteschlange)")
+            : $"Key '{prizeName}' (Zeile {rowIndex})";
+
+        if (giveawayStarted)
+            res.Message = $"{prefix}, gepinnt und Giveaway mit '{prizeName}' wurde gestartet.";
+        else if (!string.IsNullOrEmpty(giveawayStartErr))
+            res.Message = $"{prefix} und gepinnt (Giveaway-Start fehlgeschlagen: {SanitizeLogText(giveawayStartErr)}).";
+        else
+            res.Message = $"{prefix} und als nächster Giveaway-Preis gesetzt.";
         return res;
     }
 
@@ -2320,6 +2394,88 @@ public class CPHInline
         }
     }
 
+    public class PinnedReraffleState
+    {
+        public bool Active { get; set; }
+        public int RowIndex { get; set; }
+        public string Key { get; set; }
+        public string Game { get; set; }
+        public string PinnedUtc { get; set; }
+    }
+
+    private string GetPinnedReraffleFilePath()
+    {
+        return Path.Combine(GetDataDirectory(), "pinned_reraffle.json");
+    }
+
+    private PinnedReraffleState LoadPinnedReraffleState()
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                string path = GetPinnedReraffleFilePath();
+                if (File.Exists(path))
+                    return JsonConvert.DeserializeObject<PinnedReraffleState>(File.ReadAllText(path, Encoding.UTF8));
+            }
+            catch { }
+            return null;
+        }
+    }
+
+    private void SavePinnedReraffleState(PinnedReraffleState state)
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                WriteJsonAtomic(GetPinnedReraffleFilePath(), state);
+            }
+            catch { }
+        }
+    }
+
+    private void ClearPinnedReraffleState()
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                string path = GetPinnedReraffleFilePath();
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+    }
+
+    private static KeyEntry FindPinnedReraffleEntry(List<KeyEntry> available, PinnedReraffleState pinned)
+    {
+        if (available == null || available.Count == 0 || pinned == null) return null;
+
+        // 1. Exact RowIndex + Key match
+        if (pinned.RowIndex > 0 && !string.IsNullOrEmpty(pinned.Key))
+        {
+            for (int i = 0; i < available.Count; i++)
+            {
+                if (available[i].RowIndex == pinned.RowIndex &&
+                    string.Equals(available[i].Key, pinned.Key, StringComparison.Ordinal))
+                    return available[i];
+            }
+        }
+
+        // 2. Fallback: Exact Key match (in case Excel rows were shifted)
+        if (!string.IsNullOrEmpty(pinned.Key))
+        {
+            for (int i = 0; i < available.Count; i++)
+            {
+                if (string.Equals(available[i].Key, pinned.Key, StringComparison.Ordinal))
+                    return available[i];
+            }
+        }
+
+        return null;
+    }
+
     private void UpdateInventoryGlobals(KeyInventorySnapshot inv)
     {
         if (inv == null || !inv.Success) return;
@@ -2454,6 +2610,8 @@ public class CPHInline
         public bool PickTimeoutAutoRandom { get; set; } = true;
         public bool AllowModPickOverride { get; set; } = true;
         public bool SbotGiveawayIntegration { get; set; } = true;
+        public string GiveawayStartActionName { get; set; } = DefaultGiveawayStartActionName;
+        public string GiveawayReraffleTemplate { get; set; } = "";
 
         // Whisper & Chat settings (Broadcaster default: false)
         public bool WhisperUseBotAccount { get; set; } = false;
@@ -2491,6 +2649,8 @@ public class CPHInline
                 PickTimeoutAutoRandom = PickTimeoutAutoRandom,
                 AllowModPickOverride = AllowModPickOverride,
                 SbotGiveawayIntegration = SbotGiveawayIntegration,
+                GiveawayStartActionName = GiveawayStartActionName,
+                GiveawayReraffleTemplate = GiveawayReraffleTemplate,
                 WhisperUseBotAccount = WhisperUseBotAccount,
                 SendChatConfirmation = SendChatConfirmation,
                 MaskKeysInLog = MaskKeysInLog,
@@ -6757,7 +6917,7 @@ public class CPHInline
                     win,
                     $"Key '{gameVal}' (Zeile {rowIndex}) erneut verlosen:\n\n" +
                     $"• JA: Key {(currentlyUsed ? "freigeben und " : "")}sofort an '{targetUser}' ausgeben & whispern.\n" +
-                    $"• NEIN: Key {(currentlyUsed ? "freigeben und " : "")}als nächsten Giveaway-Preis (sbot_excel_key_manager_next_prize) setzen.\n" +
+                    $"• NEIN: Key {(currentlyUsed ? "freigeben, " : "")}pinnen und direkt ein Giveaway in sbot_giveaway starten.\n" +
                     "• ABBRECHEN: Keine Änderung.",
                     "Key erneut verlosen",
                     MessageBoxButton.YesNoCancel,
@@ -6769,7 +6929,7 @@ public class CPHInline
             {
                 MessageBoxResult confirm = MessageBox.Show(
                     win,
-                    $"Soll der Key '{gameVal}' (Zeile {rowIndex}) {(currentlyUsed ? "wieder freigegeben und " : "")}als nächster Giveaway-Preis (sbot_excel_key_manager_next_prize) gesetzt werden?\n\nDu kannst anschließend direkt ein neues Giveaway starten.",
+                    $"Soll der Key '{gameVal}' (Zeile {rowIndex}) {(currentlyUsed ? "wieder freigegeben, " : "")}gepinnt und direkt als Giveaway in sbot_giveaway gestartet werden?\n\nDer Gewinner erhält beim !claim exakt diesen Key.",
                     "Key erneut verlosen",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
@@ -6791,7 +6951,7 @@ public class CPHInline
                         return false;
                     }
 
-                    prep = PrepareKeyForReraffle(draft, inv, rowIndex, keyVal, gameVal, prevUser, currentlyUsed);
+                    prep = PrepareKeyForReraffle(draft, inv, rowIndex, keyVal, gameVal, prevUser, currentlyUsed, !directDeliver);
                     if (!prep.Success)
                     {
                         reraffleErr = prep.Message;

@@ -17,6 +17,7 @@
 - **🧩 Modüler OpenXML Motoru:** .NET 4.8 ile doğrudan `.xlsx` düzenleme, tüm sayfaları ve formülleri koruma.
 - **🎁 İki Seçim Modu:** Otomatik mod ve sayı seçme modu (`!pick <sayı>`).
 - **💬 Twitch Whisper ve Kayıt:** `claim_history.json` üzerinden tek tıkla yeniden gönderim.
+- **🎲 Tek Tıkla Anahtarı Yeniden Çek:** Seçili anahtarı serbest bırakır, tam olarak bu anahtarı sabitler (`pinned_reraffle.json`) ve `sbot_giveaway` içinde oyun adını `giveawayPrize` olarak verip çekilişi otomatik başlatır.
 - **🔒 Excel Kilit Koruması:** Bekleyen yazma kuyruğu ve otomatik `.xlsx` yedekleri.
 - **🖥️ Çok Dilli WPF Arayüzü (6 Sekme):** Windows dilini otomatik algılar (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; yedek `en`).
 

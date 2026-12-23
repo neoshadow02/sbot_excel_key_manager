@@ -17,6 +17,7 @@
 - **🧩 Moteur OpenXML modulaire :** Édition directe `.xlsx` via .NET 4.8, conservation des feuilles, formats et formules.
 - **🎁 Deux modes de sélection :** Automatique et choix par numéro (`!pick <nombre>`).
 - **💬 Twitch Whisper & journal :** Réenvoi en 1 clic via `claim_history.json`.
+- **🎲 Retirer au sort une clé en 1 clic :** Libère la clé sélectionnée, épingle exactement cette clé (`pinned_reraffle.json`) et lance automatiquement un giveaway dans `sbot_giveaway` avec le jeu comme `giveawayPrize`.
 - **🔒 Protection contre le verrouillage Excel :** File d'écriture en attente et sauvegardes `.xlsx` automatiques.
 - **🖥️ Interface WPF multilingue (6 onglets) :** Détecte automatiquement la langue Windows (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl` ; défaut `en`).
 

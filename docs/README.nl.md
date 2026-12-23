@@ -17,6 +17,7 @@ Modulaire **OpenXML Excel-engine** & **Giveaway Key Manager** voor **Streamer.bo
 - **🧩 Modulaire OpenXML-engine:** Direct `.xlsx` bewerken met .NET 4.8 met behoud van tabbladen, opmaak en formules.
 - **🎁 Twee selectiemodi:** Automatische modus en nummerkeuze (`!pick <nummer>`).
 - **💬 Twitch Whisper & Claim-log:** 1-klik opnieuw versturen vanuit `claim_history.json`.
+- **🎲 1-klik key opnieuw verloten:** Geeft de gekozen key vrij, pint exact deze key (`pinned_reraffle.json`) en start direct een giveaway in `sbot_giveaway` met de spelnaam als `giveawayPrize`.
 - **🔒 Excel-vergrendelingsbeveiliging:** Wachtrij voor openstaande writes en automatische `.xlsx`-back-ups.
 - **🖥️ Meertalige WPF-instellingen-GUI (6 tabbladen):** Detecteert automatisch de Windows-taal (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; fallback `en`).
 

@@ -17,6 +17,7 @@ Modularny **silnik OpenXML Excel** i **menedżer kluczy Giveaway** dla **Streame
 - **🧩 Modularny silnik OpenXML:** Bezpośrednia edycja `.xlsx` w .NET 4.8 z zachowaniem arkuszy, formatowania i formuł.
 - **🎁 Dwa tryby wyboru:** Tryb automatyczny oraz wybór numeru (`!pick <numer>`).
 - **💬 Twitch Whisper i historia:** Ponowne wysłanie szeptu jednym kliknięciem z `claim_history.json`.
+- **🎲 Ponowne losowanie klucza (1 kliknięcie):** Zwalnia wybrany klucz, przypina dokładnie ten klucz (`pinned_reraffle.json`) i automatycznie uruchamia giveaway w `sbot_giveaway` z nazwą gry jako `giveawayPrize`.
 - **🔒 Ochrona przed blokadą Excela:** Kolejka oczekujących zapisów i automatyczne kopie `.xlsx`.
 - **🖥️ Wielojęzyczny interfejs WPF (6 zakładek):** Automatycznie wykrywa język Windows (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; domyślnie `en`).
 

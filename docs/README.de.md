@@ -17,6 +17,7 @@ Modulare **OpenXML Excel-Engine** & **Giveaway Key Manager** für **Streamer.bot
 - **🧩 Modulare OpenXML-Engine:** Direkte `.xlsx`-Bearbeitung über .NET 4.8 Bordmittel, bewahrt alle Tabellenblätter, Formatierungen und Formeln.
 - **🎁 Zwei Auswahlmodi:** Auto-Modus (Match auf `Game` / Random / FIFO) und Number-Pick-Modus (`!pick <Zahl>`).
 - **💬 Twitch Whisper & Claim-Log:** Versand über Broadcaster oder Bot inkl. 1-Klick-Nachversand und lokalem `claim_history.json`.
+- **🎲 1-Klick Key erneut verlosen:** Gibt den Key frei, pinnt exakt diesen Key (`pinned_reraffle.json`) und startet direkt eine Verlosung in `sbot_giveaway` mit dem Spielnamen als Preis (`giveawayPrize`).
 - **🔒 Excel-Lock-Schutz:** Doppelvergabe-Schutz über `claimed_ledger.json`, Pending-Write-Queue und rotierende `.xlsx`-Backups.
 - **🖥️ Mehrsprachige Dark-Mode WPF Settings-GUI (6 Tabs):** Startet automatisch in deiner Windows-Sprache (`de`, `en`, `es`, `fr`, `pt-br`, `tr`, `nl`, `pl`; Fallback `en`) mit Live-Sprachumschaltung.
 

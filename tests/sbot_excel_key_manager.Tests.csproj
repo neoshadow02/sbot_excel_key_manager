@@ -14,11 +14,31 @@
     <Compile Include="WpfStubs.cs" />
     <Compile Include="Tests.cs" />
   </ItemGroup>
+  <UsingTask TaskName="GenerateTestableMainTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputFile ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs">
+        <![CDATA[
+          var dir = Path.GetDirectoryName(OutputFile);
+          if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+          var s = File.ReadAllText(InputFile, Encoding.UTF8);
+          int idx = s.IndexOf("public class CPHInline");
+          if (idx >= 0) s = s.Substring(0, idx) + "public class CPHInline : MockCPHBase" + s.Substring(idx + "public class CPHInline".Length);
+          File.WriteAllText(OutputFile, s, Encoding.UTF8);
+        ]]>
+      </Code>
+    </Task>
+  </UsingTask>
   <Target Name="GenerateTestableMainCs" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <TestableMainCsPath>$(IntermediateOutputPath)TestableMain.g.cs</TestableMainCsPath>
     </PropertyGroup>
-    <Exec Command="python3 -c &quot;import pathlib; s = pathlib.Path('../main.cs').read_text(encoding='utf-8').replace('public class CPHInline', 'public class CPHInline : MockCPHBase', 1); p = pathlib.Path(r'$(TestableMainCsPath)'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(s, encoding='utf-8')&quot;" />
+    <GenerateTestableMainTask InputFile="..\main.cs" OutputFile="$(TestableMainCsPath)" />
     <ItemGroup>
       <Compile Include="$(TestableMainCsPath)" />
     </ItemGroup>

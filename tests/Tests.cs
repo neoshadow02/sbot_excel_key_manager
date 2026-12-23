@@ -25,6 +25,7 @@ public class MockCPH
     public Dictionary<string, object> Globals { get; } = new Dictionary<string, object>(StringComparer.Ordinal);
     public List<string> SentMessages { get; } = new List<string>();
     public List<MockWhisperCall> SentWhispers { get; } = new List<MockWhisperCall>();
+    public List<string> RunActions { get; } = new List<string>();
     public List<string> Logs { get; } = new List<string>();
     public bool WhisperShouldSucceed { get; set; } = true;
     public MockTwitchBroadcaster Broadcaster { get; set; } = new MockTwitchBroadcaster();
@@ -58,6 +59,7 @@ public class MockCPH
     public void SetGlobalVar(string name, object value, bool persisted = true) { Globals[name] = value; }
     public void UnsetGlobalVar(string name, bool persisted = true) { Globals.Remove(name); }
     public void SendMessage(string msg, bool bot = true) { SentMessages.Add(msg); }
+    public bool RunAction(string actionName, bool runImmediately = true) { RunActions.Add(actionName); return true; }
 
     public bool SendWhisper(string userName, string message, bool bot = true)
     {
@@ -383,12 +385,28 @@ public static class Program
             var invAfterRelease = plugin.LoadInventoryForTest(settings);
             Assert(invAfterRelease.AvailableCount == availBeforeRelease + 1, "Available keys count incremented after release");
 
-            // PrepareKeyForReraffle on a used key (Row 2)
-            var reraffleRes = plugin.PrepareReraffleForTest(settings, invAfterRelease, 2, "KEY-AAA-111", "Hollow Knight", "WinnerOne", true);
+            // PrepareKeyForReraffle on a used key (Row 2 -> OLD-KEY-000)
+            plugin.CPH.RunActions.Clear();
+            var reraffleRes = plugin.PrepareReraffleForTest(settings, invAfterRelease, 2, "OLD-KEY-000", "Hollow Knight", "WinnerOne", true);
             Assert(reraffleRes.Success && reraffleRes.ExcelSynced, "PrepareKeyForReraffle releases used key and sets next prize");
             Assert((plugin.CPH.Args["excelNextPrize"] as string) == "Hollow Knight", "PrepareKeyForReraffle sets excelNextPrize to Hollow Knight");
             Assert((plugin.CPH.Args["giveawayPrize"] as string) == "Hollow Knight", "PrepareKeyForReraffle sets giveawayPrize to Hollow Knight");
+            Assert(plugin.CPH.RunActions.Count == 1 && plugin.CPH.RunActions[0] == "[Giveaway] - Start Template (Stream Deck / Online Deck)", "PrepareKeyForReraffle auto-starts sbot_giveaway action");
             Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "F2", out errRead) == "", "Excel F2 cleared after re-raffle prep");
+
+            // ClaimGiveawayKey with active pinned re-raffle delivers EXACT pinned key even when winner_pick_number is active
+            settings.SelectionMode = "winner_pick_number";
+            plugin.SaveSettingsForTest(settings);
+            plugin.CPH.Args.Clear();
+            plugin.CPH.SentWhispers.Clear();
+            plugin.CPH.Args["giveawayWinner"] = "ReraffleWinner";
+            plugin.CPH.Args["giveawayWinnerLogin"] = "rerafflewinner";
+            plugin.CPH.Args["giveawayPrize"] = "Hollow Knight";
+            plugin.ClaimGiveawayKey();
+            Assert(plugin.CPH.SentWhispers.Count == 1 && plugin.CPH.SentWhispers[0].Message.Contains("OLD-KEY-000"), "ClaimGiveawayKey delivers exact pinned re-raffle key even in winner_pick_number mode");
+            Assert(CPHInline.ExcelWorkbookEngine.ReadSingleCell(xlsxPath, "Tabelle1", "E2", out errRead) == "ReraffleWinner", "Excel E2 updated to ReraffleWinner after pinned re-raffle claim");
+            settings.SelectionMode = "auto_match_random";
+            plugin.SaveSettingsForTest(settings);
 
             // 9. Security Fix 1: Execute() with empty or unknown excelAction MUST NOT issue a key
             plugin.CPH.Args.Clear();
