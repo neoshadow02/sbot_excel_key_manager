@@ -7672,27 +7672,45 @@ public class CPHInline
                 return;
             }
 
-            txtChangelogMeta.Text = "Quelle: " + sourceLabel + "  •  " + entries.Count + " Einträge";
+            txtChangelogMeta.Text = "Quelle: " + sourceLabel + "  •  " + entries.Count + " Einträge  •  Stand: " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             for (int i = 0; i < entries.Count; i++)
             {
                 ChangelogEntry entry = entries[i];
+                string badgeText = string.IsNullOrWhiteSpace(entry.Badge) ? (isDevMode ? "COMMIT" : "RELEASE") : entry.Badge.Trim().ToUpperInvariant();
+                SolidColorBrush bBg = brush(34, 34, 46);
+                SolidColorBrush bBd = brush(78, 78, 102);
+                SolidColorBrush bFg = brush(210, 210, 228);
+                if (badgeText == "FIX") { bBg = brush(20, 50, 34); bBd = brush(34, 197, 94); bFg = brush(74, 222, 128); }
+                else if (badgeText == "FEAT" || badgeText == "RELEASE") { bBg = brush(46, 34, 72); bBd = brush(145, 70, 255); bFg = brush(196, 155, 255); }
+
                 var cardStack = new StackPanel();
-                cardStack.Children.Add(new TextBlock
-                {
-                    Text = $"[{entry.Badge}] {entry.RefCode}  •  {entry.DateText}",
-                    Foreground = brush(169, 112, 255),
-                    FontFamily = new FontFamily("Consolas"),
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.Bold
-                });
+                var topDock = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 6) };
+
+                string openUrl = !string.IsNullOrWhiteSpace(entry.Url) ? entry.Url : GitHubRepoUrl;
+                var btnOpen = new Button { Content = "↗ GitHub", Style = (Style)win.FindResource("DarkButton"), Padding = new Thickness(10, 3, 10, 3), FontSize = 11.5 };
+                btnOpen.Click += delegate { try { Process.Start(new ProcessStartInfo(openUrl) { UseShellExecute = true }); } catch { } };
+                DockPanel.SetDock(btnOpen, Dock.Right);
+                topDock.Children.Add(btnOpen);
+
+                var leftMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var badge = new Border { Background = bBg, BorderBrush = bBd, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 8, 0) };
+                badge.Child = new TextBlock { Text = badgeText, Foreground = bFg, FontSize = 10.5, FontWeight = FontWeights.Bold };
+                leftMeta.Children.Add(badge);
+                if (!string.IsNullOrEmpty(entry.RefCode))
+                    leftMeta.Children.Add(new TextBlock { Text = entry.RefCode, Foreground = brush(167, 139, 250), FontFamily = new FontFamily("Consolas"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+                if (!string.IsNullOrEmpty(entry.DateText))
+                    leftMeta.Children.Add(new TextBlock { Text = entry.DateText, Foreground = brush(140, 140, 165), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                DockPanel.SetDock(leftMeta, Dock.Left);
+                topDock.Children.Add(leftMeta);
+
+                cardStack.Children.Add(topDock);
                 cardStack.Children.Add(new TextBlock
                 {
                     Text = entry.Title,
                     Foreground = brush(240, 240, 248),
-                    FontSize = 13,
+                    FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 4, 0, 0)
+                    TextWrapping = TextWrapping.Wrap
                 });
                 if (!string.IsNullOrEmpty(entry.Details))
                 {
@@ -7711,7 +7729,7 @@ public class CPHInline
                     BorderBrush = brush(52, 52, 68),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(12, 9, 12, 9),
+                    Padding = new Thickness(12, 10, 12, 10),
                     Margin = new Thickness(0, 0, 0, 8),
                     Child = cardStack
                 });
