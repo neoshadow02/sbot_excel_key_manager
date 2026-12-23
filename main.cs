@@ -6198,41 +6198,7 @@ public class CPHInline
         var tab1SubPanel1 = (UIElement)win.FindName("Tab1SubPanel1");
         var tab1SubPanels = new UIElement[] { tab1SubPanel0, tab1SubPanel1 };
 
-        Action<ScrollViewer, WrapPanel> resizeFluidCards = delegate (ScrollViewer sv, WrapPanel wp)
-        {
-            if (sv == null || wp == null) return;
-            double sbAllowance = sv.ComputedVerticalScrollBarVisibility == Visibility.Visible ? 16.0 : 4.0;
-            double avail = Math.Floor(sv.ActualWidth - sbAllowance);
-            if (avail <= 40) return;
-            const double gap = 14.0;
-            int childCount = wp.Children.Count;
-            int maxCols = avail >= 1240 && childCount >= 3 ? 3 : (avail >= 760 && childCount >= 2 ? 2 : 1);
-            double cardW = Math.Floor((avail - (maxCols - 1) * gap) / maxCols);
-            if (cardW < 280) cardW = 280;
-            wp.Width = avail;
-            for (int ci = 0; ci < childCount; ci++)
-            {
-                FrameworkElement fe = wp.Children[ci] as FrameworkElement;
-                if (fe == null) continue;
-                bool isLastInRow = ((ci + 1) % maxCols == 0) || (maxCols == 1);
-                fe.Width = cardW;
-                fe.Margin = new Thickness(0, 0, isLastInRow ? 0 : gap, gap);
-            }
-        };
-        Action<ScrollViewer, WrapPanel> scheduleFluidResize = delegate (ScrollViewer sv, WrapPanel wp)
-        {
-            resizeFluidCards(sv, wp);
-            win.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, (Action)delegate { resizeFluidCards(sv, wp); });
-        };
-
-        tab1SubPanel0.SizeChanged += delegate { resizeFluidCards(tab1SubPanel0, tab1Wrap0); };
-        tab1SubPanel0.ScrollChanged += delegate (object sender, ScrollChangedEventArgs e)
-        {
-            if (Math.Abs(e.ViewportWidthChange) > 0.1)
-                resizeFluidCards(tab1SubPanel0, tab1Wrap0);
-        };
-        win.SizeChanged += delegate { scheduleFluidResize(tab1SubPanel0, tab1Wrap0); };
-        win.Loaded += delegate { scheduleFluidResize(tab1SubPanel0, tab1Wrap0); };
+        ReplaceWrapPanelWithMasonry(tab1SubPanel0, tab1Wrap0, 340.0, 3, 14.0);
 
         var txtExcelPath = (TextBox)win.FindName("TxtExcelPath");
         var btnBrowseExcel = (Button)win.FindName("BtnBrowseExcel");
@@ -6426,7 +6392,6 @@ public class CPHInline
                 tab1SubBtns[i].BorderBrush = active ? brush(145, 70, 255) : brush(66, 66, 86);
                 tab1SubBtns[i].Foreground = active ? brush(215, 194, 255) : brush(220, 220, 235);
             }
-            if (idx == 0) scheduleFluidResize(tab1SubPanel0, tab1Wrap0);
             if (idx == 1) refreshPluginVarsList(true);
         };
         tab1SubBtns[0].Click += delegate { selectTab1Sub(0); };
@@ -7075,7 +7040,6 @@ public class CPHInline
                 navBtns[i].BorderBrush = active ? brush(145, 70, 255) : Brushes.Transparent;
                 navBtns[i].FontWeight = active ? FontWeights.Bold : FontWeights.Medium;
             }
-            if (idx == 0) scheduleFluidResize(tab1SubPanel0, tab1Wrap0);
             if (idx == 1 && onKeysTabSelected != null) onKeysTabSelected();
             if (idx == 5 && onChangelogTabSelected != null) onChangelogTabSelected();
         };
@@ -7880,5 +7844,186 @@ public class CPHInline
             catch { }
         }
         return s.Length > 7 ? s.Substring(0, 7) : s;
+    }
+
+    // -------------------------------------------------------------------------
+    // Responsives Masonry-Kachel-Panel (3 -> 2 -> 1 Spalte, 100% Height)
+    // -------------------------------------------------------------------------
+    private sealed class MasonryPanel : Panel
+    {
+        public double MinColumnWidth { get; set; }
+        public int MaxColumns { get; set; }
+        public double Spacing { get; set; }
+
+        public MasonryPanel()
+        {
+            MinColumnWidth = 340.0;
+            MaxColumns = 3;
+            Spacing = 14.0;
+        }
+
+        private int GetColumnCount(double availableWidth, int visibleCount)
+        {
+            int maxAllowed = MaxColumns < 1 ? 1 : MaxColumns;
+            if (visibleCount > 0 && visibleCount < maxAllowed)
+                maxAllowed = visibleCount;
+            if (double.IsInfinity(availableWidth) || double.IsNaN(availableWidth) || availableWidth <= 0)
+                return maxAllowed;
+            double step = (MinColumnWidth > 1.0 ? MinColumnWidth : 340.0) + Spacing;
+            int cols = (int)Math.Floor((availableWidth + Spacing) / step);
+            if (cols < 1) cols = 1;
+            if (cols > maxAllowed) cols = maxAllowed;
+            return cols;
+        }
+
+        private static int FindShortestColumn(double[] heights)
+        {
+            int best = 0;
+            double bestVal = heights[0];
+            for (int i = 1; i < heights.Length; i++)
+            {
+                if (heights[i] < bestVal)
+                {
+                    bestVal = heights[i];
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        private static double FindMaxHeight(double[] heights)
+        {
+            double maxVal = 0.0;
+            for (int i = 0; i < heights.Length; i++)
+            {
+                if (heights[i] > maxVal)
+                    maxVal = heights[i];
+            }
+            return maxVal;
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            int visibleCount = 0;
+            for (int i = 0; i < InternalChildren.Count; i++)
+                if (InternalChildren[i].Visibility != Visibility.Collapsed)
+                    visibleCount++;
+
+            int cols = GetColumnCount(availableSize.Width, visibleCount);
+            bool infW = double.IsInfinity(availableSize.Width) || double.IsNaN(availableSize.Width);
+            double colWidth = infW
+                ? MinColumnWidth
+                : Math.Floor((availableSize.Width - Spacing * (cols - 1)) / cols);
+            if (colWidth < 120.0) colWidth = 120.0;
+
+            double[] colHeights = new double[cols];
+            for (int i = 0; i < InternalChildren.Count; i++)
+            {
+                UIElement child = InternalChildren[i];
+                if (child.Visibility == Visibility.Collapsed)
+                    continue;
+                child.Measure(new Size(colWidth, double.PositiveInfinity));
+                int shortest = FindShortestColumn(colHeights);
+                if (colHeights[shortest] > 0.0)
+                    colHeights[shortest] += Spacing;
+                colHeights[shortest] += child.DesiredSize.Height;
+            }
+
+            double totalW = infW ? cols * colWidth + Spacing * (cols - 1) : availableSize.Width;
+            return new Size(totalW, FindMaxHeight(colHeights));
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            int visibleCount = 0;
+            for (int i = 0; i < InternalChildren.Count; i++)
+                if (InternalChildren[i].Visibility != Visibility.Collapsed)
+                    visibleCount++;
+
+            int cols = GetColumnCount(finalSize.Width, visibleCount);
+            double colWidth = Math.Floor((finalSize.Width - Spacing * (cols - 1)) / cols);
+            if (colWidth < 120.0) colWidth = 120.0;
+
+            var colItems = new List<UIElement>[cols];
+            for (int c = 0; c < cols; c++)
+                colItems[c] = new List<UIElement>();
+
+            double[] colHeights = new double[cols];
+            for (int i = 0; i < InternalChildren.Count; i++)
+            {
+                UIElement child = InternalChildren[i];
+                if (child.Visibility == Visibility.Collapsed)
+                    continue;
+                int shortest = FindShortestColumn(colHeights);
+                if (colHeights[shortest] > 0.0)
+                    colHeights[shortest] += Spacing;
+                colHeights[shortest] += child.DesiredSize.Height;
+                colItems[shortest].Add(child);
+            }
+
+            double maxColHeight = FindMaxHeight(colHeights);
+            double targetHeight = maxColHeight;
+            if (!double.IsInfinity(finalSize.Height) && !double.IsNaN(finalSize.Height) && finalSize.Height > targetHeight)
+                targetHeight = finalSize.Height;
+
+            for (int c = 0; c < cols; c++)
+            {
+                List<UIElement> list = colItems[c];
+                if (list.Count == 0)
+                    continue;
+                double x = c * (colWidth + Spacing);
+                double y = 0.0;
+                double extra = targetHeight - colHeights[c];
+                if (extra < 0.0) extra = 0.0;
+
+                for (int k = 0; k < list.Count; k++)
+                {
+                    UIElement child = list[k];
+                    double h = child.DesiredSize.Height;
+                    if (k == list.Count - 1)
+                        h += extra;
+                    child.Arrange(new Rect(x, y, colWidth, h));
+                    y += h + Spacing;
+                }
+            }
+
+            return new Size(finalSize.Width, targetHeight);
+        }
+    }
+
+    private static MasonryPanel ReplaceWrapPanelWithMasonry(ScrollViewer sv, WrapPanel wp, double minColumnWidth = 340.0, int maxColumns = 3, double spacing = 14.0)
+    {
+        if (sv == null || wp == null)
+            return null;
+
+        var masonry = new MasonryPanel
+        {
+            MinColumnWidth = minColumnWidth,
+            MaxColumns = maxColumns,
+            Spacing = spacing,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 4, 8)
+        };
+
+        var items = new List<UIElement>();
+        for (int i = 0; i < wp.Children.Count; i++)
+            items.Add(wp.Children[i]);
+        wp.Children.Clear();
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            FrameworkElement fe = items[i] as FrameworkElement;
+            if (fe != null)
+            {
+                fe.Width = double.NaN;
+                fe.VerticalAlignment = VerticalAlignment.Stretch;
+                fe.Margin = new Thickness(0);
+            }
+            masonry.Children.Add(items[i]);
+        }
+
+        sv.Content = masonry;
+        return masonry;
     }
 }
