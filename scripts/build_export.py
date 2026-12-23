@@ -17,6 +17,7 @@ IMPORT_SB = ROOT / "import.sb"
 UPDATE_SB = ROOT / "update.sb"
 SHA256SUMS = ROOT / "SHA256SUMS"
 README_MD = ROOT / "README.md"
+CATALOG_JSON = ROOT / "plugin.catalog.json"
 
 DEFAULT_QUEUE_ID = "00000000-0000-0000-0000-000000000000"
 
@@ -326,6 +327,13 @@ def main():
     update_sha = hashlib.sha256(UPDATE_SB.read_bytes()).hexdigest()
     SHA256SUMS.write_text(f"{import_sha}  import.sb\n{update_sha}  update.sb\n", encoding="ascii", newline="\n")
     print(f"[OK] Built import.sb ({len(import_str)} chars), update.sb ({len(update_str)} chars), and SHA256SUMS for v{version}")
+
+    if CATALOG_JSON.exists() and version:
+        catalog = json.loads(CATALOG_JSON.read_text(encoding="utf-8"))
+        if catalog.get("version") != version:
+            catalog["version"] = version
+            CATALOG_JSON.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+            print(f"[OK] Synced plugin.catalog.json version -> {version}")
 
     if README_MD.exists():
         readme_text = README_MD.read_text(encoding="utf-8")
